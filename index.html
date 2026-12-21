@@ -223,6 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
+const APP_VER='2026-12-21b';
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
 const U={tab:'home',month:today().slice(0,7),q:'',wal:null,pend:false,period:'month'};
 const FEE_CAT_NAME='رسوم وعمولات';
@@ -515,7 +516,7 @@ function renderMore(){
   <section class="card"><h2>نسخة احتياطية</h2><div class="note">نزّل كل معاملاتك ملف تفتحه بإكسيل، أو احفظ نسخة كاملة ترجعها بعدين. «استرجاع» بيحط النسخة مكان البيانات اللي على الموبايل.</div>
    <button class="go2" id="csv">تنزيل المعاملات (Excel / CSV)</button><button class="go2" id="bak">نسخة احتياطية (ابعتها لـ Drive أو واتساب)</button>
    <label class="go2" style="display:grid;place-items:center" for="imp">استرجاع نسخة احتياطية</label><input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden></section>
-  <section class="card"><h2>عن الحفظ</h2><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
+  <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
   $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
   $('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
 }
@@ -1049,7 +1050,12 @@ $('#panel').addEventListener('click',e=>{const b=e.target.closest('[data-tx]');i
 $('#view').addEventListener('click',e=>{const pq=e.target.closest('[data-payp],[data-getp]');if(pq){const pp=person(pq.dataset.payp||pq.dataset.getp);if(pp){const amt=String(Math.round(remAmt(pp)*100)/100);if(pq.dataset.payp)openAdd(null,'dp',{dk:'repay',person:pp.id,amountTxt:amt});else openAdd(null,'dr',{dk:'back',person:pp.id,amountTxt:amt})}return}
   const pj=e.target.closest('[data-payjam],[data-getjam]');if(pj){const j=jamOf(pj.dataset.payjam||pj.dataset.getjam);if(j){if(pj.dataset.payjam)openAdd(null,'jp',{jam:j.id,amountTxt:String(j.monthly)});else openAdd(null,'jr',{jam:j.id,amountTxt:String(j.monthly*j.months)})}return}const b=e.target.closest('[data-tx]');if(b){const t=S.tx.find(x=>x.id===b.dataset.tx);if(t)openAdd(t)}});
 boot();
-if('serviceWorker' in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
+  const hadSW=!!navigator.serviceWorker.controller;let reloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadSW&&!reloaded){reloaded=true;location.reload()}});
+  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{
+    const chk=()=>r.update().catch(()=>{});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')chk()});setInterval(chk,30*60*1000)}).catch(()=>{}));
+}
 }
 </script>
 </body>
