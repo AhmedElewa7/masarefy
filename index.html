@@ -224,7 +224,7 @@ const DEF=()=>({
   jam:[],lastWallet:null,v:3});
 
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
-const U={tab:'home',month:today().slice(0,7),q:'',wal:null,period:'month'};
+const U={tab:'home',month:today().slice(0,7),q:'',wal:null,pend:false,period:'month'};
 const FEE_CAT_NAME='رسوم وعمولات';
 const OUT=new Set(['exp','dp','tr','jp','aout','invout']),IN=new Set(['inc','dr','jr','ain','invin']);
 const CUR=c=>c&&c!=='EGP'?(S.settings.cur||{})[c]:null;
@@ -318,6 +318,18 @@ function spent(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)?s+(t.type==='exp'&&
 function spentFor(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)&&t.type==='exp'&&!isMine(t)?s+A(t):s,0)}
 function sumType(type,a,b){return S.tx.reduce((s,t)=>t.type===type&&inRange(t,a,b)?s+A(t):s,0)}
 function fees(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)?s+FE(t):s,0)}
+/* ---------- logging accuracy helpers ---------- */
+const UNK_SUB='مش فاكر';
+function unkCat(){const st=S.settings;let c=st.exp.find(x=>x.name.replace(/\s+/g,'')==='أخرى');if(!c){c={id:uid(),name:'أخرى',pri:'عادي',subs:[],det:{},budget:0,color:COLORS[14]};st.exp.push(c);saveSettings()}
+  c.subs=c.subs||[];if(!c.subs.includes(UNK_SUB)){c.subs.push(UNK_SUB);saveSettings()}return c}
+/* a negative gap becomes an "unknown" expense so it shows in spending; a positive gap (or an investment wallet) stays a balance correction */
+function diffTx(w,d,note,asExp){const base={id:uid(),fee:0,date:today(),wallet:w.id,to:null,person:null,amFor:null,dk:null,jam:null,note,pri:'',noBal:false,created:Date.now()};
+  const t=asExp&&d<0&&!w.invest?{...base,type:'exp',amount:Math.round(-d*100)/100,cat:unkCat().id,sub:UNK_SUB,det:''}:{...base,type:'adj',amount:d,cat:null,sub:''};
+  if(wc(w.id)!=='EGP')t.rate=rateOf(wc(w.id));return t}
+const isCashW=w=>/كاش|cash/i.test(w.name)&&!/فودافون|vodafone|اتصالات|etisalat|orange|اورنج|أورنج/i.test(w.name)&&!w.credit&&!w.invest;
+function dupOf(t){return S.tx.find(x=>x.id!==t.id&&x.type===t.type&&x.date===t.date&&x.wallet===t.wallet&&Math.abs((+x.amount||0)-(+t.amount||0))<0.005&&(t.type!=='exp'||x.cat===t.cat)&&(t.type!=='tr'||x.to===t.to))}
+function walFor(cat){const since=addDays(today(),-60),c={};S.tx.forEach(t=>{if(t.type==='exp'&&t.cat===cat&&t.date>=since&&t.wallet&&W(t.wallet)&&!W(t.wallet).invest)c[t.wallet]=(c[t.wallet]||0)+1});
+  const b=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];return b&&b[1]>=2?b[0]:null}
 function weekStart(){const d=new Date();d.setDate(d.getDate()-((d.getDay()+1)%7));return ds(d)}
 function monthRange(ym){const [y,m]=ym.split('-').map(Number);return[ym+'-01',ds(new Date(y,m,0))]}
 function shiftMonth(ym,n){const [y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+n,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)}
@@ -338,6 +350,7 @@ function txView(t){
   if(t.note)sub.unshift(t.note);
   if(t.det)sub.unshift(t.det);
   if(t.noBal)sub.push('مش من فلوسي');
+  if(t.pend)sub.unshift('⚡ محتاجة تكملة');
   letter=t.type==='ain'||t.type==='aout'?'أ':t.type==='jp'||t.type==='jr'?'ج':ini(c?.name||name);
   if(t.type==='tr'&&t.toAmt!=null&&wc(t.to)!==wc(t.wallet))sub.push('وصل '+fmtC(+t.toAmt,wc(t.to)));
   if(t.type==='invout'||t.type==='invin')letter='د';
@@ -363,7 +376,7 @@ function txRow(t){const x=txView(t);return `<button class="tx" data-tx="${esc(t.
 function renderHome(){
   const t=today(),y=addDays(t,-1),[ma,mb]=monthRange(U.month);
   const q=U.q.trim().toLowerCase();
-  let list=S.tx.filter(x=>x.date>=ma&&x.date<=mb&&(!U.wal||x.wallet===U.wal||x.to===U.wal));
+  let list=S.tx.filter(x=>(U.pend?x.pend:x.date>=ma&&x.date<=mb)&&(!U.wal||x.wallet===U.wal||x.to===U.wal));
   if(q)list=list.filter(x=>{const v=txView(x);return (v.name+' '+v.sub+' '+x.amount).toLowerCase().includes(q)});
   list.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:(b.created||0)-(a.created||0));
   const groups={};list.forEach(x=>(groups[x.date]=groups[x.date]||[]).push(x));
@@ -383,12 +396,15 @@ function renderHome(){
   const cmo=today().slice(0,7),dd=+today().slice(8);
   const rrem=S.settings.rec.filter(r=>r.mode==='ask'&&r.last<cmo&&dd>=Math.min(+r.day,28)).map(r=>`<div class="card remind"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))} ميعاده الشهر ده</b><small><span class="num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span> · يوم ${r.day}</small></span><button class="chip on" data-recgo="${esc(r.id)}">سجّلها</button><button class="chip" data-recskip="${esc(r.id)}">تخطّى</button></div>`).join('');
   const vrem=S.settings.lastReview!==cmo&&dd>=+S.settings.reviewDay?`<div class="card remind"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>وقت مراجعة الأرصدة</b><small>قارن كل محفظة بالرصيد الحقيقي في البنك أو في إيدك</small></span><button class="chip on" id="dorev">راجع</button></div>`:'';
-  const wf=U.wal?`<div class="chips" style="margin-top:10px"><button class="chip on" id="clrw">${esc(W(U.wal)?.name||'')} ✕</button></div>`:'';
+  const hr=new Date().getHours(),pendN=S.tx.filter(x=>x.pend).length;
+  const crem=S.tx.length&&S.settings.lastClose!==t&&hr>=19?`<div class="card remind"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>دقيقتين: سجّل اللي ناقص من رسايل البنك، وعدّ الكاش اللي معاك</small></span><button class="chip on" id="doclose">يلا</button></div>`:'';
+  const pnrem=pendN&&!U.pend?`<div class="card remind"><span class="av" style="background:#f08c1a">⚡</span><span class="txm"><b>عندك ${pendN} عملية محتاجة تكملة</b><small>اتسجلت بسرعة من غير قسم، كمّلها وانت فاكر</small></span><button class="chip on" id="dopend">كمّلها</button></div>`:'';
+  const wf=U.wal||U.pend?`<div class="chips" style="margin-top:10px">${U.wal?`<button class="chip on" id="clrw">${esc(W(U.wal)?.name||'')} ✕</button>`:''}${U.pend?'<button class="chip on" id="clrp">⚡ محتاجة تكملة ✕</button>':''}</div>`:'';
   $('#view').innerHTML=`
   <section class="hero"><div class="lbl">معاك دلوقتي</div><div class="big num">${fmt(total())} <span style="font-size:16px">ج.م</span></div>${(()=>{const m=amanah(),h=S.settings.wallets.filter(w=>w.include&&!w.invest).reduce((s,w)=>s+amInWallet(m,w.id)*rateOf(w.cur),0);return h>0.005?`<div class="amline">منهم <b class="num">${fmt(h)}</b> فلوس ناس (أمانة) · فلوسك إنت <b class="num">${fmt(total()-h)}</b></div>`:''})()}
    <div class="row"><div><small>النهارده</small><b class="num">${fmt(spent(t,t))}</b></div><div><small>امبارح</small><b class="num">${fmt(spent(y,y))}</b></div><div><small>الأسبوع</small><b class="num">${fmt(spent(weekStart(),t))}</b></div><div><small>الشهر</small><b class="num">${fmt(spent(t.slice(0,8)+'01',t))}</b></div></div>
-   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${vrem}${rrem}${rem}${prem}${brem}
-  <div class="bar"><button class="mbtn" id="mprev" aria-label="الشهر اللي فات">›</button><div class="mname">${mLabel(U.month)}</div><button class="mbtn" id="mnext" aria-label="الشهر الجاي">‹</button></div>
+   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${crem}${pnrem}${vrem}${rrem}${rem}${prem}${brem}
+  <div class="bar"><button class="mbtn" id="mprev" aria-label="الشهر اللي فات">›</button><div class="mname">${U.pend?'كل الشهور':mLabel(U.month)}</div><button class="mbtn" id="mnext" aria-label="الشهر الجاي">‹</button></div>
   <div class="sum3"><div><small>دخل</small><b class="num pos">${fmt(inc)}</b></div><div><small>مصروف</small><b class="num neg">${fmt(ex)}</b></div><div><small>الفرق</small><b class="num ${inc-ex<0?'neg':'pos'}">${fmt(inc-ex)}</b></div></div>
   <input class="search" id="q" placeholder="دوّر على عملية، قسم، ملاحظة…" value="${esc(U.q)}">${wf}
   ${days||`<div class="empty"><b>مفيش عمليات في ${mLabel(U.month)}</b>اضغط على زرار + الأخضر وسجّل أول عملية</div>`}`;
@@ -398,6 +414,9 @@ function renderHome(){
   if($('#clrw'))$('#clrw').onclick=()=>{U.wal=null;render()};
   if($('#dobak'))$('#dobak').onclick=exportJSON;
   if($('#dorev'))$('#dorev').onclick=openReview;
+  if($('#doclose'))$('#doclose').onclick=openClose;
+  if($('#dopend'))$('#dopend').onclick=()=>{U.pend=true;U.q='';render()};
+  if($('#clrp'))$('#clrp').onclick=()=>{U.pend=false;render()};
   document.querySelectorAll('[data-recgo]').forEach(b=>b.onclick=()=>{const r=S.settings.rec.find(x=>x.id===b.dataset.recgo);if(!r)return;const d=today().slice(0,8)+pad(Math.min(+r.day,28));openAdd(null,r.tpl.type,{...JSON.parse(JSON.stringify(r.tpl)),amountTxt:String(r.tpl.amount),date:d,recId:r.id,id:uid(),created:Date.now()})});
   document.querySelectorAll('[data-recskip]').forEach(b=>b.onclick=()=>{const r=S.settings.rec.find(x=>x.id===b.dataset.recskip);if(r){r.last=today().slice(0,7);saveSettings();render()}});
 }
@@ -490,13 +509,14 @@ function renderMore(){
    <button class="li" id="m-inc"><span class="av" style="background:#4caf50">د</span><span class="txm"><b>أقسام الدخل</b><small>الراتب، المكافآت…</small></span></button>
    <button class="li" id="m-ppl"><span class="av" style="background:#7a4fc2">د</span><span class="txm"><b>الديون والجمعيات</b><small>السلف، الأقساط، الجمعيات، الأمانات</small></span></button>
    <button class="li" id="m-rec"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>المصاريف المتكررة</b><small>الحاجات اللي بتتكرر كل شهر</small></span></button>
+   <button class="li" id="m-close"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>عدّ الكاش وقارن البنك كل ليلة · ${S.settings.lastClose===today()?'قفلت النهارده ✓':'آخر قفلة: '+esc(S.settings.lastClose||'لسه')}</small></span></button>
    <button class="li" id="m-rev"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>مراجعة الأرصدة</b><small>قارن التطبيق بالحقيقة · التذكير يوم ${esc(S.settings.reviewDay)} كل شهر</small></span></button>
    <button class="li" id="m-rates"><span class="av" style="background:#c9a227">$</span><span class="txm"><b>العملات وسعر الدهب</b><small>دولار ${esc(fmt(S.settings.cur?.USD?.r||0))} · عيار 21 ${esc(fmt(S.settings.gold?.price?.[21]||0))}</small></span></button></section>
   <section class="card"><h2>نسخة احتياطية</h2><div class="note">نزّل كل معاملاتك ملف تفتحه بإكسيل، أو احفظ نسخة كاملة ترجعها بعدين. «استرجاع» بيحط النسخة مكان البيانات اللي على الموبايل.</div>
    <button class="go2" id="csv">تنزيل المعاملات (Excel / CSV)</button><button class="go2" id="bak">نسخة احتياطية (ابعتها لـ Drive أو واتساب)</button>
    <label class="go2" style="display:grid;place-items:center" for="imp">استرجاع نسخة احتياطية</label><input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden></section>
   <section class="card"><h2>عن الحفظ</h2><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
-  $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-rates').onclick=openRates;
+  $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
   $('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
 }
 
@@ -516,6 +536,7 @@ function openAdd(t,preset,opts){
   F.amountTxt=t?String(t.amount):'';F.isEdit=!!t;F.showMore=!!(t&&(t.note||t.pri||t.noBal));
   if(t&&(t.type==='dp'||t.type==='dr'))F.dk=dkOf(t);
   if(opts)Object.assign(F,opts);
+  if(opts&&opts.wallet)F.walManual=true;
   drawAdd();
 }
 function walletChips(sel,key){return `<div class="chips sc">${S.settings.wallets.map(w=>`<button class="chip ${sel===w.id?'on':''}" data-${key}="${esc(w.id)}"><span class="dot" style="background:${esc(w.color)}"></span>${esc(w.name)} <small class="num">${esc(fmtC(bal(w.id),w.cur))}</small></button>`).join('')}</div>`}
@@ -560,7 +581,7 @@ function drawAdd(){
   <div class="note" id="res">${showRes?'= <span class="num">'+fmt(r)+'</span>':'تقدر تكتب عملية حسابية زي 120+35'}</div>
   <div class="calc">${['+','-','×','÷'].map(o=>`<button data-op="${o}">${o}</button>`).join('')}</div>
   ${cats}
-  ${isDebt&&F.dk==='theyfor'?'':`<div class="fl">${fromLbl}</div>${walletChips(F.wallet,'wal')}`}
+  ${isDebt&&F.dk==='theyfor'?'':`<div class="fl">${fromLbl}${F.walAuto?' <small>اخترتها لأنك غالباً بتدفع القسم ده منها</small>':''}</div>${walletChips(F.wallet,'wal')}`}
   ${ty==='tr'?`<div class="fl">إلى محفظة</div>${walletChips(F.to,'to')}<div class="chips" style="margin-top:8px"><button class="chip" id="atm">سحب كاش من ATM</button></div>
    ${F.to&&wc(F.to)!==wc(F.wallet)?`<div class="fl">وصل كام في ${esc(W(F.to)?.name||'')}؟ <small>بالـ ${esc(sym(wc(F.to)))}</small></div><input class="in num" id="toamt" inputmode="decimal" value="${esc(F.toAmt??'')}" placeholder="${(()=>{const a=calc(F.amountTxt),r1=rateOf(wc(F.wallet)),r2=rateOf(wc(F.to));return a>0&&r2?'حوالي '+fmt(a*r1/r2):''})()}">`:''}${amFor}`:''}
   ${ty==='exp'&&amHolders.length?`<div class="fl">الفلوس دي من فلوس حد تاني؟ <small>زي فلوس ماما اللي معاك</small></div><div class="chips"><button class="chip ${!F.am?'on':''}" data-amx="">لا، فلوسي</button>${amHolders.map(p=>`<button class="chip ${F.am===p.id?'on':''}" data-amx="${esc(p.id)}">من فلوس ${esc(p.name)}</button>`).join('')}</div>
@@ -574,7 +595,7 @@ function drawAdd(){
    ${ty==='exp'||ty==='inc'?`<label class="sw"><span>مش من فلوسي<small>تتسجل في المصاريف بس متنقصش الرصيد</small></span><input type="checkbox" id="nob" ${F.noBal?'checked':''}></label>`:''}`:`<button class="chip" id="more" style="margin-top:14px">+ ملاحظة وخيارات تانية</button>`}
   <div class="err" id="err"></div>
   <button class="go" id="save">${F.isEdit?'حفظ التعديل':'حفظ'}</button>
-  ${F.isEdit?'<button class="go2" id="dup">سجّلها تاني بتاريخ النهارده</button><button class="del" id="del">مسح العملية</button>':'<button class="go2" id="save2">حفظ وأضيف كمان</button>'}`,bindAdd);
+  ${F.isEdit?'<button class="go2" id="dup">سجّلها تاني بتاريخ النهارده</button><button class="del" id="del">مسح العملية</button>':'<button class="go2" id="save2">حفظ وأضيف كمان</button>'+(ty==='exp'&&!F.cat?'<button class="go2" id="quick">⚡ حفظ سريع، أكمّل القسم بعدين</button>':'')}`,bindAdd);
 }
 function inlineAdd(box,ph,cb){$(box).innerHTML=`<div class="row2" style="margin-top:8px"><input class="in" id="ia" placeholder="${esc(ph)}"><button class="go2" style="margin:0" id="iab">إضافة</button></div>`;const i=$('#ia');i.focus();const go=()=>{const v=i.value.trim();if(v)cb(v)};$('#iab').onclick=go;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}}}
 function readInputs(){const a=$('#amt');if(a)F.amountTxt=a.value;const f=$('#fee');if(f)F.fee=calc(f.value)||0;const n=$('#note');if(n)F.note=n.value;const d=$('#date');if(d&&d.value)F.date=d.value;const nb=$('#nob');if(nb)F.noBal=nb.checked;const pm=$('#pmon');if(pm)F.pmon=pm.value;const ta=$('#toamt');if(ta)F.toAmt=ta.value;const ro=$('#recon');if(ro)F.recOn=ro.checked;const n2=$('#nob2');if(n2)F.noBal=n2.checked}
@@ -587,20 +608,20 @@ function bindAdd(){
   P.querySelectorAll('[data-jam]').forEach(b=>b.onclick=()=>{F.jam=b.dataset.jam;jamAmt();re()});
   P.querySelectorAll('[data-jd]').forEach(b=>b.onclick=()=>{F.type=b.dataset.jd;jamAmt();re()});
   if($('#newjam'))$('#newjam').onclick=()=>openJam(null,true);
-  P.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{F.cat=b.dataset.cat;F.sub='';F.det='';re()});
+  P.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{F.cat=b.dataset.cat;F.sub='';F.det='';if(!F.isEdit&&!F.walManual&&F.type==='exp'&&!F.am){const w=walFor(F.cat);if(w&&w!==F.wallet){F.wallet=w;F.warned=false;F.walAuto=true}}re()});
   P.querySelectorAll('[data-sub]').forEach(b=>b.onclick=()=>{F.sub=F.sub===b.dataset.sub?'':b.dataset.sub;F.det='';re()});
   P.querySelectorAll('[data-det]').forEach(b=>b.onclick=()=>{F.det=F.det===b.dataset.det?'':b.dataset.det;re()});
   const ccat=()=>S.settings.exp.find(x=>x.id===F.cat);
   if($('#newsub'))$('#newsub').onclick=()=>inlineAdd('#newsubbox','اسم البند الجديد',v=>{const c=ccat();if(!c)return;c.subs=c.subs||[];if(!c.subs.includes(v))c.subs.push(v);saveSettings();F.sub=v;F.det='';re()});
   if($('#newdet'))$('#newdet').onclick=()=>inlineAdd('#newdetbox','مثلاً: فطار شغل',v=>{const c=ccat();if(!c||!F.sub)return;c.det=c.det||{};const L=c.det[F.sub]=c.det[F.sub]||[];if(!L.includes(v))L.push(v);saveSettings();F.det=v;re()});
-  P.querySelectorAll('[data-wal]').forEach(b=>b.onclick=()=>{F.wallet=b.dataset.wal;F.warned=false;if(F.amSrcAuto){F.amSrc=null;F.amSrcAuto=false}re()});
+  P.querySelectorAll('[data-wal]').forEach(b=>b.onclick=()=>{F.wallet=b.dataset.wal;F.warned=false;F.walManual=true;F.walAuto=false;if(F.amSrcAuto){F.amSrc=null;F.amSrcAuto=false}re()});
   P.querySelectorAll('[data-to]').forEach(b=>b.onclick=()=>{F.to=b.dataset.to;re()});
   P.querySelectorAll('[data-per]').forEach(b=>b.onclick=()=>{F.person=b.dataset.per;F.amSrc=null;re()});
   P.querySelectorAll('[data-fee]').forEach(b=>b.onclick=()=>{const f=$('#fee');if(f)f.value=b.dataset.fee;re()});
   P.querySelectorAll('[data-pri]').forEach(b=>b.onclick=()=>{F.pri=F.pri===b.dataset.pri?'':b.dataset.pri;re()});
   P.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const d=$('#date');if(d)d.value=addDays(today(),+b.dataset.d);re()});
   P.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>{const a=$('#amt');a.value+=b.dataset.op;a.focus();a.dispatchEvent(new Event('input'))});
-  const a=$('#amt');a.oninput=()=>{F.amountTxt=a.value;F.warned=false;const r=calc(a.value);$('#res').innerHTML=/[+\-*/×÷]/.test(toEn(a.value).slice(1))&&!isNaN(r)?'= <span class="num">'+fmt(r)+'</span>':'تقدر تكتب عملية حسابية زي 120+35'};
+  const a=$('#amt');a.oninput=()=>{F.amountTxt=a.value;F.warned=false;F.dupWarned=false;const r=calc(a.value);$('#res').innerHTML=/[+\-*/×÷]/.test(toEn(a.value).slice(1))&&!isNaN(r)?'= <span class="num">'+fmt(r)+'</span>':'تقدر تكتب عملية حسابية زي 120+35'};
   if(!F.isEdit&&!F.amountTxt)setTimeout(()=>a.focus(),60);
   if($('#feeo'))$('#feeo').onclick=()=>{F.feeOpen=true;re()};
   P.querySelectorAll('[data-amsrc]').forEach(b=>b.onclick=()=>{F.amSrc=b.dataset.amsrc;F.amSrcAuto=false;re()});
@@ -615,11 +636,13 @@ function bindAdd(){
   if($('#newp'))$('#newp').onclick=()=>{$('#newpbox').innerHTML='<div class="row2" style="margin-top:8px"><input class="in" id="pname" placeholder="الاسم"><button class="go2" style="margin:0" id="padd">إضافة</button></div>';$('#pname').focus();
     $('#padd').onclick=()=>{const n=$('#pname').value.trim();if(!n)return;const p={id:uid(),name:n,opening:0};S.settings.people.push(p);saveSettings();F.person=p.id;re()}};
   if($('#dup'))$('#dup').onclick=()=>{const src=S.tx.find(x=>x.id===F.id);if(!src)return;const c=JSON.parse(JSON.stringify(src));delete c.rate;delete c.rec;openAdd(null,c.type,{...c,id:uid(),date:today(),created:Date.now(),amountTxt:String(c.amount),isEdit:false})};
-  $('#save').onclick=()=>doSave(false);if($('#save2'))$('#save2').onclick=()=>doSave(true);
+  $('#save').onclick=()=>doSave(false);if($('#save2'))$('#save2').onclick=()=>doSave(true);if($('#quick'))$('#quick').onclick=()=>doSave(false,true);
   if($('#del'))$('#del').onclick=()=>{const b=$('#del');if(b.dataset.c){delTx(F.id);closeSheet();toast('اتمسحت')}else{b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني للمسح'}};
 }
-function doSave(again){
+function doSave(again,quick){
   readInputs();const amt=calc(F.amountTxt),ty=F.type,e=m=>{$('#err').textContent=m};
+  if(quick&&ty==='exp'&&(!F.cat||F.quickPend)&&!(isNaN(amt)||amt<=0)){F.cat=unkCat().id;F.sub='';F.quickPend=true}
+  const pend=!!(F.isEdit&&F.pend)||!!F.quickPend;
   if(isNaN(amt)||(ty!=='adj'&&amt<=0)||amt===0)return e('اكتب المبلغ صح');
   if((ty==='exp'||ty==='inc')&&!F.cat)return e('اختار القسم');
   const they=(ty==='dr'&&F.dk==='theyfor');
@@ -642,6 +665,8 @@ function doSave(again){
   if(toAmt!=null)t.toAmt=toAmt;
   if(ty==='exp'&&F.am){t.am=F.am;t.amMode=F.amMode==='self'?'self':'for'}
   if(amSrc)t.amSrc=amSrc;
+  if(pend&&ty==='exp'&&t.cat===unkCat().id&&!t.sub)t.pend=true;
+  if(!F.isEdit&&!F.dupWarned){const dd=dupOf(t);if(dd){F.dupWarned=true;const v=txView(dd);return e('⚠ فيه عملية زيها بالظبط متسجلة: '+v.name+' '+v.txt+' يوم '+dd.date+' من '+(W(dd.wallet)?.name||'')+'. لو دي عملية تانية فعلاً اضغط حفظ تاني.')}}
   saveTx(t);
   if(F.recId){const r=S.settings.rec.find(x=>x.id===F.recId);if(r){r.last=t.date.slice(0,7);saveSettings()}}
   if(F.recOn&&!F.isEdit){const tpl={type:t.type,amount:t.amount,fee:t.fee,cat:t.cat,sub:t.sub,det:t.det,wallet:t.wallet,to:t.to,note:t.note,pri:t.pri,am:t.am||null,amMode:t.amMode||null,toAmt:t.toAmt??null};S.settings.rec.push({id:uid(),tpl,day:+t.date.slice(8),mode:F.recMode==='ask'?'ask':'auto',last:t.date.slice(0,7)});saveSettings();toast('اتسجلت واتعملت متكررة ✓')}
@@ -692,16 +717,40 @@ function openRec(id){
     $('#rdl').onclick=()=>{const b=$('#rdl');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}S.settings.rec=S.settings.rec.filter(x=>x.id!==r.id);saveSettings();openRecList()};
   });
 }
+function openClose(){
+  const st=S.settings,t=today(),L=st.wallets.filter(w=>!w.invest&&(w.include||w.credit)),cash=L.filter(isCashW),rest=L.filter(w=>!isCashW(w));
+  const tn=S.tx.filter(x=>x.date===t).length,pn=S.tx.filter(x=>x.pend).length;
+  const row=w=>`<div class="kv" style="align-items:center;gap:10px"><span>${esc(w.name)}<small class="note" style="display:block">في التطبيق: <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span></small><small class="note" data-cld="${esc(w.id)}" style="display:block"></small></span><input class="in num" style="max-width:140px" data-cl="${esc(w.id)}" inputmode="decimal" placeholder="${isCashW(w)?'عدّه':w.credit?'المتاح':'من الرسالة'}"></div>`;
+  openSheet(`<div class="ph"><h3>قفلة اليوم 🌙</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="note">دقيقتين كل ليلة. الفرق اللي يبان النهارده سهل تفتكره، بعد أسبوعين مستحيل.</div>
+  <div class="fl">1. سجّلت كل حاجة؟</div><div class="note">سجّلت النهارده <span class="num">${tn}</span> عملية. افتح رسايل البنك وفوري والمحافظ وسجّل أي حاجة ناقصة.${pn?' وعندك <span class="num">'+pn+'</span> عملية محتاجة تكملة.':''}</div>
+  <div class="row2" style="margin-top:8px"><button class="go2" style="margin:0" id="cladd">+ سجّل حاجة ناقصة</button>${pn?'<button class="go2" style="margin:0" id="clpend">⚡ كمّل الناقص</button>':''}</div>
+  ${cash.length?`<div class="fl">2. عدّ الكاش اللي معاك</div>${cash.map(row).join('')}`:''}
+  ${rest.length?`<div class="fl">${cash.length?'3':'2'}. البنك والمحافظ <small>اختياري، من آخر رسالة</small></div>${rest.map(row).join('')}`:''}
+  <label class="sw"><span>الفرق الناقص يتسجّل مصروف «مش فاكر»<small>حاول تفتكره الأول وسجّله بتفاصيله. اللي مش فاكره يتسجل كده عشان يبان في مصروفك</small></span><input type="checkbox" id="clexp" checked></label>
+  <div class="err" id="err"></div><button class="go" id="clsv">قفلت اليوم ✓</button>`,()=>{
+    $('#cls').onclick=closeSheet;
+    $('#cladd').onclick=()=>openAdd(null);
+    if($('#clpend'))$('#clpend').onclick=()=>{U.pend=true;U.tab='home';closeSheet()};
+    document.querySelectorAll('[data-cl]').forEach(i=>i.oninput=()=>{const w=W(i.dataset.cl),o=document.querySelector(`[data-cld="${i.dataset.cl}"]`),r=calc(i.value);
+      if(!i.value.trim()||isNaN(r)){o.textContent='';return}const d=Math.round((r-bal(w.id))*100)/100;
+      o.innerHTML=!d?'<span class="pos">مظبوط ✓</span>':d<0?`<span class="neg">ناقص <span class="num">${fmt(-d)}</span> · افتكر صرفتهم في إيه</span>`:`<span class="pos">زيادة <span class="num">${fmt(d)}</span> · غالباً مصروف اتسجل مرتين أو دخل ماتسجلش</span>`});
+    $('#clsv').onclick=()=>{let n=0,miss=0;for(const i of document.querySelectorAll('[data-cl]')){if(!i.value.trim())continue;const r=calc(i.value);if(isNaN(r))return $('#err').textContent='فيه رقم مش مظبوط';
+        const w=W(i.dataset.cl),d=Math.round((r-bal(w.id))*100)/100;if(d){S.tx.push(diffTx(w,d,'فرق قفلة اليوم',$('#clexp').checked));n++;if(d<0)miss+=-d}}
+      st.lastClose=t;lsSet();closeSheet();toast(n?(miss?'اتسجل '+fmt(miss)+' مش فاكرهم · حاول بكرة تسجّل الكاش أول بأول':'اتظبطت '+n+' محفظة ✓'):'قفلت اليوم والأرصدة مظبوطة ✓')};
+  });
+}
 function openReview(){
   const L=S.settings.wallets;
   openSheet(`<div class="ph"><h3>مراجعة الأرصدة</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
   <div class="note">اكتب الرصيد الحقيقي لكل محفظة من البنك أو من إيدك. اللي مش عايز تراجعه سيبه فاضي.</div>
   ${L.map(w=>`<div class="kv" style="align-items:center;gap:10px"><span>${esc(w.name)}<small class="note" style="display:block">في التطبيق: <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span></small></span><input class="in num" style="max-width:140px" data-rv="${esc(w.id)}" inputmode="decimal" placeholder="الحقيقي"></div>`).join('')}
+  <label class="sw"><span>الفرق الناقص يتسجّل مصروف «مش فاكر»<small>عشان يبان في مصروفك الحقيقي بدل ما يضيع في تصحيح الرصيد</small></span><input type="checkbox" id="rvexp" checked></label>
   <div class="fl">فكّرني كل شهر يوم <small>من 1 لـ 28</small></div><input class="in num" id="rvday" inputmode="numeric" value="${esc(S.settings.reviewDay)}">
   <div class="err" id="err"></div><button class="go" id="rvsv">ظبّط وخلّصت المراجعة</button>`,()=>{
     $('#cls').onclick=closeSheet;
     $('#rvsv').onclick=()=>{let n=0;for(const i of document.querySelectorAll('[data-rv]')){if(!i.value.trim())continue;const r=calc(i.value);if(isNaN(r))return $('#err').textContent='فيه رقم مش مظبوط';const w=W(i.dataset.rv),d=Math.round((r-bal(w.id))*100)/100;
-        if(d){const t={id:uid(),type:'adj',amount:d,fee:0,date:today(),cat:null,sub:'',wallet:w.id,to:null,person:null,note:'مراجعة الأرصدة',pri:'',noBal:false,created:Date.now()};if(wc(w.id)!=='EGP')t.rate=rateOf(wc(w.id));S.tx.push(t);n++}}
+        if(d){S.tx.push(diffTx(w,d,'فرق مراجعة الأرصدة',$('#rvexp').checked));n++}}
       const dd=parseInt(toEn($('#rvday').value));if(dd>=1&&dd<=28)S.settings.reviewDay=dd;S.settings.lastReview=today().slice(0,7);lsSet();closeSheet();toast(n?'اتظبطت '+n+' محفظة ✓':'كله مظبوط ✓')};
   });
 }
@@ -811,7 +860,7 @@ function openWallet(id,preset){
     $('#ws').onclick=()=>{const n=$('#wn').value.trim(),o=calc($('#wo').value||'0');if(!n)return $('#err').textContent='اكتب اسم المحفظة';if(isNaN(o))return $('#err').textContent='الرصيد الافتتاحي مش مظبوط';
       const lim=calc($('#wl').value||'0');w.name=n;w.opening=o;w.include=$('#wi').checked;w.credit=$('#wcr').checked;w.limit=isNaN(lim)?0:Math.abs(lim);w.cur=cur;w.invest=$('#winv').checked;const L=S.settings.wallets,i=L.findIndex(x=>x.id===w.id);if(i>=0)L[i]=w;else L.push(w);saveSettings();closeSheet();toast('اتحفظت ✓')};
     if($('#fix'))$('#fix').onclick=()=>{const r=calc($('#real').value);if(isNaN(r))return $('#err').textContent='اكتب الرصيد الحقيقي';const d=Math.round((r-bal(w.id))*100)/100;if(!d){toast('الرصيد مظبوط أصلاً ✓');return}
-      saveTx({id:uid(),type:'adj',amount:d,fee:0,date:today(),cat:null,sub:'',wallet:w.id,to:null,person:null,note:w.invest?'تحديث قيمة الاستثمار':'ظبط الرصيد',pri:'',noBal:false,created:Date.now(),...(wc(w.id)!=='EGP'?{rate:rateOf(wc(w.id))}:{})});closeSheet();toast('اتظبط بفرق '+fmt(d))};
+      saveTx(diffTx(w,d,w.invest?'تحديث قيمة الاستثمار':'فرق ظبط الرصيد',true));closeSheet();toast(d<0&&!w.invest?'اتسجل '+fmt(-d)+' مصروف «مش فاكر»':'اتظبط بفرق '+fmt(d))};
     if($('#showtx'))$('#showtx').onclick=()=>{U.wal=w.id;U.tab='home';closeSheet()};
     if($('#wd'))$('#wd').onclick=()=>{const used=S.tx.some(t=>t.wallet===w.id||t.to===w.id);if(used)return $('#err').textContent='المحفظة دي عليها معاملات. امسحها الأول أو شيلها من الإجمالي بدل ما تمسحها.';
       const b=$('#wd');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}S.settings.wallets=S.settings.wallets.filter(x=>x.id!==w.id);saveSettings();closeSheet()};
