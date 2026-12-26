@@ -190,7 +190,7 @@ public class MainActivity extends Activity {
     private static boolean unlocked;
     private static long leftAt;
 
-    private CancellationSignal prompt;
+    volatile CancellationSignal prompt;
     private boolean asked, refused;
 
     /** An opaque cover with a button, so there is always a way in even if the system prompt never shows or never answers. */

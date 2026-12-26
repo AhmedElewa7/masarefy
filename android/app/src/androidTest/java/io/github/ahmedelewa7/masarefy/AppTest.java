@@ -299,7 +299,7 @@ public class AppTest {
         Thread.sleep(2000);
     }
 
-    private static final BySelector PIN_FIELD = By.clazz("android.widget.EditText"), PIN = By.clazz("android.widget.EditText").focused(true);
+    private static final BySelector PIN = By.clazz("android.widget.EditText").focused(true);
 
     /** The app is covered, and there is a way in: the system prompt, or our button that brings it back. */
     private void passLock(String when) throws Exception {
@@ -370,9 +370,10 @@ public class AppTest {
             launcher();
             assertTrue("prompt to refuse", ui.wait(Until.hasObject(PIN), 10000));
             // with the keyboard open, the first back only closes the keyboard
-            for (int n = 1; n <= 3 && ui.hasObject(PIN_FIELD); n++) {
+            for (int n = 1; n <= 3 && activity.prompt != null; n++) {
                 ui.pressBack();
-                android.util.Log.i("TestRunner", "LOCK back " + n + ": prompt gone " + ui.wait(Until.gone(PIN_FIELD), 3000));
+                for (int i = 0; i < 12 && activity.prompt != null; i++) Thread.sleep(250);
+                android.util.Log.i("TestRunner", "LOCK back " + n + ": prompt gone " + (activity.prompt == null) + ", field seen " + ui.hasObject(PIN));
             }
             shot("12-prompt-dismissed");
             assertEquals("dismissed", View.VISIBLE, lockVisibility());
