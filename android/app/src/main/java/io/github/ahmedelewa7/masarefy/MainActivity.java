@@ -135,7 +135,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        if (unlocked) leftAt = SystemClock.elapsedRealtime();
         if (prompt == null) asked = false; // ask by itself again next time
         Store.backup(this, 0);
     }
@@ -147,6 +146,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (unlocked) leftAt = SystemClock.elapsedRealtime();
         web.onPause();
         super.onPause();
     }
