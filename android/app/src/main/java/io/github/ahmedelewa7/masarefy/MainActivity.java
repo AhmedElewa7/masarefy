@@ -16,11 +16,15 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
@@ -32,7 +36,9 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -55,14 +61,13 @@ public class MainActivity extends Activity {
     static final String CLOSE_DAY = "io.github.ahmedelewa7.masarefy.CLOSE_DAY";
     private static final int PICK = 1, BACKUP = 2, UNLOCK = 3, SET_LOCK = 4, NOTIFY = 5;
     /** Coming back within a minute doesn't ask to unlock again. */
-    private static final long GRACE = 60_000;
+    static long grace = 60_000;
     private static final int MAX_IMPORT = 20 * 1024 * 1024;
 
     WebView web;
     private ValueCallback<Uri[]> picker;
     private volatile String pendingImport, pendingOpen;
-    private long leftAt;
-    private boolean unlocked, asking;
+    View lock;
 
     private final BroadcastReceiver sharedReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -81,7 +86,11 @@ public class MainActivity extends Activity {
         root.addView(top, new LinearLayout.LayoutParams(-1, 0));
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.page));
-        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout page = new FrameLayout(this);
+        page.addView(web);
+        lock = lockScreen();
+        page.addView(lock);
+        root.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 35) {
             // Android 15+ draws apps behind the system bars and the keyboard
@@ -122,18 +131,19 @@ public class MainActivity extends Activity {
         super.onStart();
         Store.listener = () -> runOnUiThread(this::changed);
         Store.backup(this, 0); // anything that didn't reach the backup file last time
-        applyLock();
     }
 
     @Override protected void onStop() {
         super.onStop();
-        leftAt = SystemClock.elapsedRealtime();
+        if (unlocked) leftAt = SystemClock.elapsedRealtime();
+        if (prompt == null) asked = false; // ask by itself again next time
         Store.backup(this, 0);
     }
 
     @Override protected void onResume() {
         super.onResume();
         web.onResume();
+        applyLock();
     }
 
     @Override protected void onPause() {
@@ -143,13 +153,17 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         unregisterReceiver(sharedReceiver);
-        ((LinearLayout) web.getParent()).removeView(web);
+        ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();
         super.onDestroy();
     }
 
     /** Back closes the open sheet, then returns to the home tab, then leaves the app. */
     @Override public void onBackPressed() {
+        if (lock.getVisibility() == View.VISIBLE) {
+            moveTaskToBack(true);
+            return;
+        }
         web.evaluateJavascript("!!(window.masarefyBack&&masarefyBack())", handled -> {
             if (!"true".equals(handled)) moveTaskToBack(true);
         });
@@ -168,24 +182,98 @@ public class MainActivity extends Activity {
 
     /* ---------- lock ---------- */
 
-    private Intent credential() {
-        KeyguardManager k = getSystemService(KeyguardManager.class);
-        return k.isDeviceSecure() ? k.createConfirmDeviceCredentialIntent(getString(R.string.unlock), null) : null;
+    // Kept for the whole process, so a rebuilt activity (theme change, low memory) doesn't ask again.
+    private static boolean unlocked;
+    private static long leftAt;
+
+    private CancellationSignal prompt;
+    private boolean asked;
+
+    /** An opaque cover with a button, so there is always a way in even if the system prompt never shows or never answers. */
+    private View lockScreen() {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setGravity(Gravity.CENTER);
+        v.setBackgroundColor(getColor(R.color.page));
+        v.setClickable(true);
+        v.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        float dp = getResources().getDisplayMetrics().density;
+        TextView t = new TextView(this);
+        t.setText(R.string.locked);
+        t.setTextColor(getColor(R.color.ink));
+        t.setTextSize(20);
+        v.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        TextView b = new TextView(this);
+        b.setText(R.string.unlock);
+        b.setTextColor(0xffffffff);
+        b.setTextSize(17);
+        b.setGravity(Gravity.CENTER);
+        b.setBackgroundResource(R.drawable.widget_add);
+        b.setOnClickListener(x -> unlock());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams((int) (220 * dp), (int) (56 * dp));
+        p.topMargin = (int) (24 * dp);
+        v.addView(b, p);
+        return v;
     }
 
-    /** With the lock on, hides the page until the phone's own fingerprint, face or PIN is confirmed. */
     private void applyLock() {
         boolean on = Store.prefs(this).getBoolean("lock", false);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on);
-        if (asking) return;
-        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt > GRACE) unlocked = false;
+        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt > grace) unlocked = false;
         // no screen lock on the phone any more: there is nothing to ask for
-        Intent ask = on && !unlocked ? credential() : null;
-        web.setVisibility(ask == null ? View.VISIBLE : View.INVISIBLE);
-        if (ask != null) {
-            asking = true;
-            startActivityForResult(ask, UNLOCK);
+        boolean locked = on && !unlocked && getSystemService(KeyguardManager.class).isDeviceSecure();
+        lock.setVisibility(locked ? View.VISIBLE : View.GONE);
+        web.setImportantForAccessibility(locked ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (locked && !asked) unlock();
+    }
+
+    private void unlock() {
+        asked = true;
+        confirm(UNLOCK, () -> {
+            unlocked = true;
+            leftAt = 0;
+            applyLock();
+        });
+    }
+
+    /** Asks for the phone's own fingerprint, face or PIN. Nothing happens if the user says no. */
+    private void confirm(int code, Runnable ok) {
+        if (Build.VERSION.SDK_INT < 30) {
+            Intent ask = getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent(getString(R.string.unlock), null);
+            confirmed = ok;
+            if (ask != null) startActivityForResult(ask, code);
+            return;
         }
+        if (prompt != null) prompt.cancel();
+        CancellationSignal mine = prompt = new CancellationSignal();
+        new BiometricPrompt.Builder(this)
+                .setTitle(getString(R.string.unlock))
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .setConfirmationRequired(false)
+                .build()
+                .authenticate(mine, getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                        if (prompt == mine) prompt = null;
+                        if (!isDestroyed()) ok.run();
+                    }
+
+                    @Override public void onAuthenticationError(int e, CharSequence m) {
+                        if (prompt != mine) return;
+                        prompt = null;
+                        // the system closed it (screen off, another app): ask again on the way back
+                        if (e == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) asked = false;
+                    }
+                });
+    }
+
+    private Runnable confirmed;
+
+    private void setLock(boolean on) {
+        Store.prefs(this).edit().putBoolean("lock", on).apply();
+        unlocked = true;
+        leftAt = 0;
+        applyLock();
+        changed();
     }
 
     private void js(String code) {
@@ -227,23 +315,9 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
-        if (code == UNLOCK) {
-            asking = false;
-            leftAt = 0;
-            unlocked = result == RESULT_OK;
-            if (unlocked) web.setVisibility(View.VISIBLE);
-            else moveTaskToBack(true);
-            return;
-        }
-        if (code == SET_LOCK) {
-            asking = false;
-            if (result == RESULT_OK) {
-                boolean on = !Store.prefs(this).getBoolean("lock", false);
-                Store.prefs(this).edit().putBoolean("lock", on).apply();
-                unlocked = true;
-                applyLock();
-            }
-            changed();
+        if (code == UNLOCK || code == SET_LOCK) { // only before Android 11
+            if (result == RESULT_OK && confirmed != null) confirmed.run();
+            confirmed = null;
             return;
         }
         if (code == BACKUP) {
@@ -340,15 +414,11 @@ public class MainActivity extends Activity {
         /** Turning the lock on or off both need the fingerprint or PIN first. */
         @JavascriptInterface public void toggleLock() {
             runOnUiThread(() -> {
-                Intent ask = credential();
-                if (ask != null) {
-                    asking = true;
-                    startActivityForResult(ask, SET_LOCK);
+                if (!getSystemService(KeyguardManager.class).isDeviceSecure()) {
+                    setLock(false);
                     return;
                 }
-                Store.prefs(MainActivity.this).edit().putBoolean("lock", false).apply();
-                applyLock();
-                changed();
+                confirm(SET_LOCK, () -> setLock(!Store.prefs(MainActivity.this).getBoolean("lock", false)));
             });
         }
 

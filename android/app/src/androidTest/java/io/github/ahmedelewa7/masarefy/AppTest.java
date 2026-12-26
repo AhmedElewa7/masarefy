@@ -262,20 +262,102 @@ public class AppTest {
         shot("8-close-day");
     }
 
-    @Test public void lockHidesThePageUntilThePin() throws Exception {
+    private int lockVisibility() {
+        int[] v = new int[1];
+        ins.runOnMainSync(() -> v[0] = activity.lock.getVisibility());
+        return v[0];
+    }
+
+    private void launcher() throws Exception {
+        ui.executeShellCommand("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "
+                + app.getPackageName() + "/" + MainActivity.class.getName());
+        Thread.sleep(2000);
+    }
+
+    /** The app is covered, and there is a way in: the system prompt, or our button that brings it back. */
+    private void passLock(String when) throws Exception {
+        assertEquals(when + ": covered", View.VISIBLE, lockVisibility());
+        UiObject2 b = ui.findObject(By.pkg(app.getPackageName()).text(app.getString(R.string.unlock)));
+        android.util.Log.i("TestRunner", "LOCK " + when + (b == null ? ": system prompt" : ": our button"));
+        if (b != null) {
+            b.click();
+            Thread.sleep(2000);
+        }
+        ui.executeShellCommand("input text 1234");
+        ui.executeShellCommand("input keyevent 66");
+        for (int n = 0; n < 40 && lockVisibility() != View.GONE; n++) Thread.sleep(250);
+        assertEquals(when + ": open", View.GONE, lockVisibility());
+        assertEquals(when + ": in front", app.getPackageName(), ui.getCurrentPackageName());
+        assertTrue(when + ": page shows", js("document.body.innerText").contains("750"));
+    }
+
+    private void screenOffAndUnlockPhone() throws Exception {
+        ui.sleep();
+        Thread.sleep(1500);
+        ui.wakeUp();
+        Thread.sleep(800);
+        ui.executeShellCommand("wm dismiss-keyguard");
+        Thread.sleep(1000);
+        ui.executeShellCommand("input text 1234");
+        ui.executeShellCommand("input keyevent 66");
+        Thread.sleep(3000);
+    }
+
+    @Test public void lockAlwaysHasAWayIn() throws Exception {
         seed();
         ui.executeShellCommand("locksettings set-pin 1234");
         try {
             Store.prefs(app).edit().putBoolean("lock", true).commit();
-            activity = (MainActivity) ins.startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Thread.sleep(3000);
-            assertEquals(View.INVISIBLE, activity.web.getVisibility());
+            Instrumentation.ActivityMonitor m = ins.addMonitor(MainActivity.class.getName(), null, false);
+            launcher();
+            activity = (MainActivity) ins.waitForMonitorWithTimeout(m, 15000);
             shot("9-lock");
-            ui.executeShellCommand("input text 1234");
-            ui.executeShellCommand("input keyevent 66");
-            for (int n = 0; n < 40 && activity.web.getVisibility() != View.VISIBLE; n++) Thread.sleep(250);
-            assertEquals(View.VISIBLE, activity.web.getVisibility());
+            passLock("first open");
+
+            ui.pressHome();
+            launcher();
+            assertEquals("back within a minute", View.GONE, lockVisibility());
+
+            MainActivity.grace = -1; // from here every return asks
+            ui.pressHome();
+            launcher();
+            passLock("return");
+
+            ui.pressHome();
+            launcher();
+            ui.pressBack();
+            Thread.sleep(1500);
+            shot("12-prompt-dismissed");
+            assertEquals("dismissed", View.VISIBLE, lockVisibility());
+            passLock("prompt dismissed");
+
+            ui.pressHome();
+            launcher();
+            ui.pressHome();
+            Thread.sleep(1500);
+            launcher();
+            launcher();
+            passLock("left at the prompt, opened twice");
+
+            ui.pressHome();
+            launcher();
+            screenOffAndUnlockPhone();
+            passLock("screen off at the prompt");
+
+            screenOffAndUnlockPhone();
+            passLock("screen off in the app");
+
+            m = ins.addMonitor(MainActivity.class.getName(), null, false);
+            MainActivity.grace = 60_000;
+            ui.executeShellCommand("cmd uimode night yes");
+            Activity dark = ins.waitForMonitorWithTimeout(m, 10000);
+            if (dark != null) activity = (MainActivity) dark;
+            Thread.sleep(1500);
+            shot("13-dark");
+            assertEquals("theme change doesn't lock", View.GONE, lockVisibility());
         } finally {
+            MainActivity.grace = 60_000;
+            ui.executeShellCommand("cmd uimode night no");
             ui.executeShellCommand("locksettings clear --old 1234");
         }
     }

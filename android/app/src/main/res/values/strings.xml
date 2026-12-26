@@ -8,4 +8,5 @@
     <string name="remind_none">ماسجلتش حاجة النهارده. دقيقتين وتقفل اليوم.</string>
     <string name="remind_some">سجّلت %1$d عملية النهارده. راجع اللي ناقص وعدّ الكاش.</string>
     <string name="unlock">افتح مصاريفي</string>
+    <string name="locked">مصاريفي مقفول 🔒</string>
 </resources>
