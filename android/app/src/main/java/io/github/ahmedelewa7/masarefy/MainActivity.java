@@ -138,7 +138,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        if (prompt == null) asked = false; // ask by itself again next time
         Store.backup(this, 0);
     }
 
@@ -150,6 +149,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (unlocked) leftAt = SystemClock.elapsedRealtime();
+        if (prompt == null) asked = false; // ask by itself again next time
         web.onPause();
         super.onPause();
     }
@@ -212,7 +212,19 @@ public class MainActivity extends Activity {
         b.setTextSize(17);
         b.setGravity(Gravity.CENTER);
         b.setBackgroundResource(R.drawable.widget_add);
-        b.setOnClickListener(x -> unlock());
+        b.setOnClickListener(x -> {
+            if (prompt == null) {
+                unlock();
+                return;
+            }
+            // a prompt that got lost: the system needs a moment to close it before it takes a new one
+            CancellationSignal lost = prompt;
+            prompt = null;
+            lost.cancel();
+            x.postDelayed(() -> {
+                if (prompt == null && lock.getVisibility() == View.VISIBLE) unlock();
+            }, 500);
+        });
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams((int) (220 * dp), (int) (56 * dp));
         p.topMargin = (int) (24 * dp);
         v.addView(b, p);
@@ -247,7 +259,7 @@ public class MainActivity extends Activity {
             if (ask != null) startActivityForResult(ask, code);
             return;
         }
-        if (prompt != null) prompt.cancel();
+        if (prompt != null) prompt.cancel(); // the settings page asking while an old prompt is lost
         CancellationSignal mine = prompt = new CancellationSignal();
         new BiometricPrompt.Builder(this)
                 .setTitle(getString(R.string.unlock))

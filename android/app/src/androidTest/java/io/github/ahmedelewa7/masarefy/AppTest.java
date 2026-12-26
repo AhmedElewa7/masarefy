@@ -18,6 +18,7 @@ import android.app.NotificationManager;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.BySelector;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -301,11 +302,14 @@ public class AppTest {
     /** The app is covered, and there is a way in: the system prompt, or our button that brings it back. */
     private void passLock(String when) throws Exception {
         assertEquals(when + ": covered", View.VISIBLE, lockVisibility());
-        UiObject2 b = ui.findObject(By.pkg(app.getPackageName()).text(app.getString(R.string.unlock)));
-        android.util.Log.i("TestRunner", "LOCK " + when + (b == null ? ": system prompt" : ": our button"));
-        if (b != null) {
+        BySelector pin = By.clazz("android.widget.EditText").focused(true);
+        boolean asked = ui.wait(Until.hasObject(pin), 6000);
+        android.util.Log.i("TestRunner", "LOCK " + when + (asked ? ": system prompt" : ": our button"));
+        if (!asked) {
+            UiObject2 b = ui.findObject(By.pkg(app.getPackageName()).text(app.getString(R.string.unlock)));
+            assertNotNull(when + ": a way in", b);
             b.click();
-            Thread.sleep(2000);
+            assertTrue(when + ": the button brings the prompt", ui.wait(Until.hasObject(pin), 10000));
         }
         ui.executeShellCommand("input text 1234");
         ui.executeShellCommand("input keyevent 66");
@@ -379,6 +383,9 @@ public class AppTest {
             Thread.sleep(1500);
             shot("13-dark");
             assertEquals("theme change doesn't lock", View.GONE, lockVisibility());
+        } catch (Throwable e) {
+            shot("0-lock-failure");
+            throw e;
         } finally {
             MainActivity.grace = 60_000;
             ui.executeShellCommand("cmd uimode night no");
