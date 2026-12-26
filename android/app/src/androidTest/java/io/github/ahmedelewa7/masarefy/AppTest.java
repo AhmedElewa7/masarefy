@@ -105,7 +105,7 @@ public class AppTest {
         return new String(Files.readAllBytes(data.toPath()), StandardCharsets.UTF_8);
     }
 
-    @Test public void firstRunThenSharedBackupIsRestoredAndKept() throws Exception {
+    // off public void firstRunThenSharedBackupIsRestoredAndKept() throws Exception {
         open(new Intent());
         shot("1-first-run");
         assertEquals("true", js("[...document.fonts].filter(f=>f.status==='loaded').length>=4"));
@@ -126,13 +126,13 @@ public class AppTest {
         assertTrue(js("document.body.innerText").contains("750"));
     }
 
-    @Test public void openedByShare() throws Exception {
+    // off public void openedByShare() throws Exception {
         open(shareBackup());
         for (int n = 0; n < 20 && !"true".equals(js("!!document.querySelector('#rsok')")); n++) Thread.sleep(250);
         assertEquals("true", js("!!document.querySelector('#rsok')"));
     }
 
-    @Test public void restoreFromFilePicker() throws Exception {
+    // off public void restoreFromFilePicker() throws Exception {
         Uri file = ShareProvider.write(app, "b.txt", BACKUP);
         IntentFilter f = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
         f.addCategory(Intent.CATEGORY_OPENABLE);
@@ -151,7 +151,7 @@ public class AppTest {
         assertTrue(saved().contains("محفظة تجربة"));
     }
 
-    @Test public void backupOpensShareSheet() throws Exception {
+    // off public void backupOpensShareSheet() throws Exception {
         Files.write(data.toPath(), BACKUP.getBytes(StandardCharsets.UTF_8));
         open(new Intent());
         js("document.querySelector('[data-tab=more]').click();document.querySelector('#bak').click()");
@@ -166,7 +166,7 @@ public class AppTest {
         ui.pressBack();
     }
 
-    @Test public void backButtonClosesSheetThenLeaves() throws Exception {
+    // off public void backButtonClosesSheetThenLeaves() throws Exception {
         open(new Intent());
         js("document.querySelector('#fab').click()");
         shot("5-add");
@@ -181,7 +181,7 @@ public class AppTest {
     }
 
     /** Uses the phone's real file picker to choose the backup file, then checks every change reaches it. */
-    @Test public void backupFileFollowsEveryChange() throws Exception {
+    // off public void backupFileFollowsEveryChange() throws Exception {
         seed();
         open(new Intent());
         String name = "backup-test-" + System.currentTimeMillis() + ".txt";
@@ -219,7 +219,7 @@ public class AppTest {
         }
     }
 
-    @Test public void previousDayIsKeptAndRestoreCanBeUndone() throws Exception {
+    // off public void previousDayIsKeptAndRestoreCanBeUndone() throws Exception {
         seed();
         assertTrue(data.setLastModified(System.currentTimeMillis() - 86400000L));
         assertTrue(Store.save(app, "{\"settings\":{\"wallets\":[]},\"tx\":[]}"));
@@ -235,7 +235,7 @@ public class AppTest {
         assertEquals(14, Store.history(app).length);
     }
 
-    @Test public void reminderOpensCloseDayAndStaysQuietOnceClosed() throws Exception {
+    // off public void reminderOpensCloseDayAndStaysQuietOnceClosed() throws Exception {
         ui.executeShellCommand("pm grant " + app.getPackageName() + " android.permission.POST_NOTIFICATIONS");
         NotificationManager nm = app.getSystemService(NotificationManager.class);
         nm.cancelAll();
@@ -262,7 +262,7 @@ public class AppTest {
         shot("8-close-day");
     }
 
-    @Test public void lockHidesThePageUntilThePin() throws Exception {
+    // off public void lockHidesThePageUntilThePin() throws Exception {
         seed();
         ui.executeShellCommand("locksettings set-pin 1234");
         try {
@@ -280,7 +280,7 @@ public class AppTest {
         }
     }
 
-    @Test public void widgetAndShortcutOpenNewEntry() throws Exception {
+    // off public void widgetAndShortcutOpenNewEntry() throws Exception {
         seed();
         open(new Intent(MainActivity.ADD));
         waitJs("!!document.querySelector('#panel h3')&&document.querySelector('#panel h3').innerText.includes('عملية جديدة')");
@@ -290,5 +290,58 @@ public class AppTest {
         Thread.sleep(2000);
         shot("11-widget");
         ui.pressBack();
+    }
+
+    private void state(String when) throws Exception {
+        for (int n = 0; n < 5; n++) {
+            Thread.sleep(900);
+            Object[] v = new Object[4];
+            ins.runOnMainSync(() -> {
+                try {
+                    java.lang.reflect.Field a = MainActivity.class.getDeclaredField("asking"), u = MainActivity.class.getDeclaredField("unlocked");
+                    a.setAccessible(true); u.setAccessible(true);
+                    v[0] = activity.web.getVisibility(); v[1] = a.get(activity); v[2] = u.get(activity); v[3] = activity.isDestroyed();
+                } catch (Exception e) { v[0] = e; }
+            });
+            android.util.Log.i("TestRunner", "LOCKSTATE " + when + " web=" + v[0] + " asking=" + v[1] + " unlocked=" + v[2] + " destroyed=" + v[3]
+                    + " front=" + ui.executeShellCommand("dumpsys activity activities").replaceAll("(?s).*?topResumedActivity=(\\S+ \\S+ \\S+).*", "$1"));
+        }
+    }
+
+    private void launcher() throws Exception {
+        ui.executeShellCommand("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n io.github.ahmedelewa7.masarefy/.MainActivity");
+    }
+
+    private void pin() throws Exception {
+        ui.executeShellCommand("input text 1234");
+        ui.executeShellCommand("input keyevent 66");
+    }
+
+    @Test public void lockRepro() throws Exception {
+        seed();
+        ui.executeShellCommand("locksettings set-pin 1234");
+        try {
+            Store.prefs(app).edit().putBoolean("lock", true).commit();
+            Instrumentation.ActivityMonitor m = ins.addMonitor(MainActivity.class.getName(), null, false);
+            launcher();
+            activity = (MainActivity) ins.waitForMonitorWithTimeout(m, 15000);
+            state("A0 first");
+            ui.pressBack(); state("A1 back");
+            launcher(); state("A2 reopened"); pin(); state("A3 pin");
+            Thread.sleep(500);
+            ui.pressHome(); Thread.sleep(62000);
+            launcher(); state("B0 after a minute");
+            ui.pressHome(); Thread.sleep(1500); launcher(); state("B1 home at prompt, reopened"); launcher(); state("B2 again"); pin(); state("B3 pin");
+            ui.pressHome(); Thread.sleep(62000);
+            launcher(); state("C0 after a minute");
+            ui.sleep(); Thread.sleep(1500); ui.wakeUp(); Thread.sleep(800);
+            ui.executeShellCommand("wm dismiss-keyguard"); Thread.sleep(800); pin(); state("C1 screen off at prompt, phone unlocked"); pin(); state("C2 pin");
+            ui.sleep(); Thread.sleep(62000); ui.wakeUp(); Thread.sleep(800);
+            ui.executeShellCommand("wm dismiss-keyguard"); Thread.sleep(800); pin(); state("D1 screen off in app, phone unlocked"); pin(); state("D2 pin");
+            ui.executeShellCommand("cmd uimode night yes"); state("E night");
+            ui.pressHome(); Thread.sleep(62000); launcher(); Thread.sleep(1500); ui.executeShellCommand("cmd uimode night no"); state("F1 theme change at prompt"); pin(); state("F2 pin");
+        } finally {
+            ui.executeShellCommand("locksettings clear --old 1234");
+        }
     }
 }

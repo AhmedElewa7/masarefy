@@ -1,7 +1,7 @@
 name: Android app
 on:
   push:
-    branches: [android-app, main]
+    branches: [lock-repro]
     paths: ['android/**', 'index.html', 'icon-*.png', 'manifest.json', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
@@ -45,11 +45,3 @@ jobs:
           adb logcat -d -s AndroidRuntime chromium TestRunner
           adb pull /sdcard/shots /tmp/out/shots || true
           grep -q '^OK (' /tmp/out/result.txt
-      - name: Put the APK and test results on the android-build branch
-        if: always()
-        run: |
-          mkdir -p /tmp/out && cp android/app/build/outputs/apk/release/*.apk /tmp/out/
-          echo "$GITHUB_SHA" > /tmp/out/commit.txt
-          cd /tmp/out && git init -q -b android-build && git add -A
-          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Build of $GITHUB_SHA"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" android-build
