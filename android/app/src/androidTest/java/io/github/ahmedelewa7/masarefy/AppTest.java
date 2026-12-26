@@ -395,6 +395,28 @@ public class AppTest {
         }
     }
 
+    /** Own 750 + invested 500 + owed to me 3000 - owed 400 - card 3000; the 200 held for someone stays out, and every line opens its details. */
+    @Test public void netWorthLinesOpenTheirDetails() throws Exception {
+        String b = BACKUP.replace("\"color\":\"#17a957\"}],\"exp\"", "\"color\":\"#17a957\"},"
+                        + "{\"id\":\"w2\",\"name\":\"كارت تجربة\",\"opening\":7000,\"include\":true,\"credit\":true,\"limit\":10000,\"color\":\"#17a957\"},"
+                        + "{\"id\":\"w3\",\"name\":\"استثمار تجربة\",\"opening\":500,\"include\":true,\"invest\":true,\"color\":\"#17a957\"}],\"exp\"")
+                .replace("\"people\":[]", "\"people\":[{\"id\":\"p1\",\"name\":\"شخص أول\",\"opening\":3000},{\"id\":\"p2\",\"name\":\"شخص تاني\",\"opening\":-400}]")
+                .replace("\"tx\":[", "\"tx\":[{\"id\":\"t2\",\"type\":\"ain\",\"amount\":200,\"date\":\"2026-12-21\",\"person\":\"p2\",\"wallet\":\"w1\"},");
+        Files.write(data.toPath(), b.getBytes(StandardCharsets.UTF_8));
+        open(new Intent(Intent.ACTION_MAIN));
+        js("document.querySelector('[data-tab=wallets]').click()");
+        assertEquals("\"850|750|500|3000|400|3000|200\"", js("(n=>[n.net,n.own,n.inv,n.rec,n.pay,n.card,n.amana].join('|'))(netWorth())"));
+        shot("14-net");
+        String[][] lines = {{"own", "محفظة تجربة"}, {"inv", "استثمار تجربة"}, {"rec", "شخص أول"}, {"pay", "شخص تاني"}, {"card", "كارت تجربة"}, {"amana", "شخص تاني"}};
+        for (String[] l : lines) {
+            js("document.querySelector('[data-net=" + l[0] + "]').click()");
+            waitJs("document.querySelectorAll('#panel .li').length===1&&document.querySelector('#panel .li').innerText.includes('" + l[1] + "')");
+            js("document.querySelector('#panel .li').click()");
+            waitJs("document.querySelector('#panel h3').innerText.includes('" + l[1] + "')");
+            js("masarefyBack()");
+        }
+    }
+
     @Test public void widgetAndShortcutOpenNewEntry() throws Exception {
         seed();
         open(new Intent(MainActivity.ADD));

@@ -223,7 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-26c';
+const APP_VER='2026-12-26d';
 // set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
 const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
@@ -396,10 +396,13 @@ function bal(w,before){const o=+(W(w)?.opening)||0;return o+S.tx.reduce((s,t)=>(
 function total(before){return S.settings.wallets.filter(w=>w.include&&!w.invest).reduce((s,w)=>s+bal(w.id,before)*rateOf(w.cur),0)}
 function goldValue(){const g=S.settings.gold||{},pr=g.price||{};return (g.items||[]).reduce((s,i)=>s+(+i.grams||0)*(+pr[i.karat]||0),0)}
 function investInfo(w){const b=bal(w.id);let inv=+w.opening||0;S.tx.forEach(t=>{if(t.type==='tr'&&t.to===w.id)inv+=t.toAmt!=null?+t.toAmt:+t.amount;if(t.type==='tr'&&t.wallet===w.id)inv-=+t.amount});return{b,inv,pl:b-inv}}
-function netWorth(){const m=amanah(),st=S.settings;const cash=total(),inv=st.wallets.filter(w=>w.invest).reduce((s,w)=>s+bal(w.id)*rateOf(w.cur),0),gold=goldValue();
+const cardDebt=w=>w.credit&&+w.limit>0?Math.max(0,w.limit-bal(w.id))*rateOf(w.cur):0;
+/* what is really the user's: money held for others is left out of every line, and what the credit card owes the bank is taken off */
+function netWorth(){const m=amanah(),st=S.settings,sum=(L,f)=>L.reduce((s,w)=>s+f(w)*rateOf(w.cur),0),b=w=>bal(w.id),h=w=>amInWallet(m,w.id);
+  const C=st.wallets.filter(w=>w.include&&!w.invest&&!w.credit),I=st.wallets.filter(w=>w.invest),cash=sum(C,b),held=sum(C,h),inv=sum(I,b)-sum(I,h),gold=goldValue();
   let rec=0,pay=0;st.people.forEach(p=>{const n=personNet(p);if(n>0)rec+=n;else pay-=n});
-  const held=st.wallets.filter(w=>(w.include||w.invest)).reduce((s,w)=>s+amInWallet(m,w.id)*rateOf(w.cur),0);
-  return{cash,inv,gold,rec,pay,held,net:cash+inv+gold+rec-pay-held}}
+  const card=st.wallets.reduce((s,w)=>s+cardDebt(w),0),own=cash-held;
+  return{cash,held,own,inv,gold,rec,pay,card,amana:held+sum(I,h),net:own+inv+gold+rec-pay-card}}
 const inRange=(t,a,b)=>t.date>=a&&t.date<=b;
 function spent(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)?s+(t.type==='exp'&&isMine(t)?A(t):0)+FE(t):s,0)}
 function spentFor(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)&&t.type==='exp'&&!isMine(t)?s+A(t):s,0)}
@@ -574,13 +577,15 @@ function renderStats(){
 function walCard(w){const b=bal(w.id),c=w.cur||'EGP',ii=w.invest?investInfo(w):null;return `<button class="wal ${w.include||w.invest?'':'off'}" data-w="${esc(w.id)}" style="background:linear-gradient(135deg,${esc(w.color)},color-mix(in srgb,${esc(w.color)} 70%,#000))"><div class="wn">${esc(w.name)}</div><div class="wb num">${fmt(b)} <span style="font-size:15px">${esc(sym(c))}</span></div><div class="ws">${c!=='EGP'?'≈ '+fmt(b*rateOf(c))+' ج.م':w.invest?'قيمته دلوقتي':'الرصيد المتاح'}</div>${w.invest?(ii&&Math.abs(ii.pl)>0.005?`<span class="pill">${ii.pl>=0?'ربح':'خسارة'} <span class="num">${fmt(Math.abs(ii.pl))}</span></span>`:''):`<span class="pill">${w.include?'داخلة في الإجمالي':'مش داخلة في الإجمالي'}</span>`}${(()=>{const h=amInWallet(amanah(),w.id);return h>0.005?`<span class="pill">منها أمانات <span class="num">${esc(fmtC(h,c))}</span></span>`:''})()}${(()=>{const h=amInWallet(amanah(),w.id);return h>b+0.005?`<span class="pill" style="background:#d93a40">⚠ صرفت من فلوس ناس هنا <span class="num">${esc(fmtC(h-b,c))}</span></span>`:''})()}${w.credit&&+w.limit>0?`<span class="pill">عليك للبنك <span class="num">${fmt(Math.max(0,w.limit-b))}</span> من <span class="num">${fmt(w.limit)}</span></span>`:''}</button>`}
 function renderWallets(){
   const st=S.settings,nw=netWorth(),gv=goldValue(),inv=st.wallets.filter(w=>w.invest);
-  $('#view').innerHTML=`<section class="card" style="margin-top:0"><div class="note">صافي فلوسك كلها</div><div style="font-size:30px;font-weight:700" class="num">${fmt(nw.net)} ج.م</div>
-   <div class="kv"><span>فلوس في المحافظ</span><span class="num">${fmt(nw.cash)}</span></div>
-   ${nw.inv?`<div class="kv"><span>استثمارات (ثاندر وغيره)</span><span class="num">+${fmt(nw.inv)}</span></div>`:''}
-   ${nw.gold?`<div class="kv"><span>الدهب</span><span class="num amn">+${fmt(nw.gold)}</span></div>`:''}
-   ${nw.rec?`<div class="kv"><span>ليك عند الناس</span><span class="num pos">+${fmt(nw.rec)}</span></div>`:''}
-   ${nw.pay?`<div class="kv"><span>عليك للناس</span><span class="num neg">-${fmt(nw.pay)}</span></div>`:''}
-   ${nw.held?`<div class="kv"><span>فلوس ناس معاك (أمانات)</span><span class="num neg">-${fmt(nw.held)}</span></div>`:''}</section>
+  const row=(k,t,d,v,c)=>`<button class="li" data-net="${k}"><span class="txm"><b>${t}</b><small style="white-space:normal">${d}</small></span><span class="amt ${c}"><span class="num">${v}</span></span><span class="note" aria-hidden="true">‹</span></button>`;
+  $('#view').innerHTML=`<section class="card" style="margin-top:0"><div class="note">صافي فلوسك إنت</div><div style="font-size:30px;font-weight:700" class="num">${fmt(nw.net)} ج.م</div><div class="note" style="margin-bottom:6px">اللي ليك ناقص اللي عليك، من غير الأمانات. اضغط على أي سطر تشوف تفاصيله.</div>
+   ${row('own','فلوسك في المحافظ','كاش وبنك، بتاعتك إنت بس',fmt(nw.own),nw.own<0?'neg':'')}
+   ${Math.abs(nw.inv)>0.005?row('inv','استثماراتك','ثاندر وغيره','+'+fmt(nw.inv),''):''}
+   ${nw.gold?row('gold','دهبك','بسعر يوم '+esc(st.gold.date||'-'),'+'+fmt(nw.gold),'amn'):''}
+   ${nw.rec>0.005?row('rec','ليك عند الناس','فلوس هترجعلك','+'+fmt(nw.rec),'pos'):''}
+   ${nw.pay>0.005?row('pay','عليك للناس','سلف وجمعيات لسه هتدفعها','-'+fmt(nw.pay),'neg'):''}
+   ${nw.card>0.005?row('card','عليك للبنك','اللي اتسحب من الكريدت كارد','-'+fmt(nw.card),'neg'):''}</section>
+  ${nw.amana>0.005?`<section class="card">${row('amana','أمانات معاك','فلوس ناس، مش بتاعتك ومش محسوبة فوق',fmt(nw.amana),'amn')}</section>`:''}
   <div class="fl" style="margin-top:16px">المحافظ</div>
   ${st.wallets.filter(w=>!w.invest).map(walCard).join('')}
   <button class="go2" id="addw">+ محفظة جديدة</button>
@@ -588,6 +593,7 @@ function renderWallets(){
   <button class="wal" id="goldc" style="background:linear-gradient(135deg,#c9a227,#8a6d12)"><div class="wn">الدهب</div><div class="wb num">${fmt(gv)} <span style="font-size:15px">ج.م</span></div><div class="ws">${st.gold.items.length?st.gold.items.reduce((s,i)=>s+(+i.grams||0),0).toLocaleString('en-US',{maximumFractionDigits:2})+' جرام · بسعر '+esc(st.gold.date||''):'اضغط عشان تضيف دهبك'}</div></button>
   ${inv.map(walCard).join('')}
   <button class="go2" id="addinv">+ محفظة استثمار (زي ثاندر)</button>`;
+  document.querySelectorAll('[data-net]').forEach(b=>b.onclick=()=>openNet(b.dataset.net));
   document.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>openWallet(b.dataset.w));
   $('#addw').onclick=()=>openWallet(null);$('#goldc').onclick=openGold;$('#addinv').onclick=()=>openWallet(null,{invest:true,include:false,name:'ثاندر'});
 }
@@ -610,7 +616,7 @@ function renderMore(){
 
 /* ---------- sheet ---------- */
 function openSheet(html,bind){$('#panel').innerHTML='<div class="grab"></div>'+html;$('#sheet').classList.add('open');document.body.style.overflow='hidden';bind&&bind()}
-function closeSheet(){$('#sheet').classList.remove('open');document.body.style.overflow='';render()}
+function closeSheet(){backTo=null;$('#sheet').classList.remove('open');document.body.style.overflow='';render()}
 $('#shade').onclick=closeSheet;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#sheet').classList.contains('open'))closeSheet()});
 function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms||2600)}
@@ -1001,11 +1007,35 @@ function openAmLedger(pid){
   <div class="fl">كل اللي حصل في فلوسها <small>من الأقدم للأحدث · اضغط على أي سطر تعدّله</small></div>
   ${rows.length?`<div class="day" style="margin-top:0">${rows.map(r=>`<button class="tx" data-tx="${esc(r.t.id)}"><span class="av" style="background:${r.v>0?'#17a957':r.v<0?'#d93a40':'#2f6fdb'}">${r.v>0?'+':r.v<0?'−':'↔'}</span><span class="txm"><b>${esc(r.what)}</b><small>${esc(r.d)} · ${esc(r.where)}${r.t.note?' · '+esc(r.t.note):''}</small></span><span class="amt ${r.v>0?'pos':r.v<0?'neg':'trn'}"><span class="num">${r.v?(r.v>0?'+':'−')+fmt(Math.abs(r.v)):fmt(+r.t.amount)}</span><small class="num">الباقي ${fmt(r.run)}</small></span></button>`).join('')}</div>`:'<div class="note">مفيش حاجة متسجلة</div>'}
   <div class="row2" style="margin-top:12px"><button class="go2" style="margin:0" id="ali">ادتني فلوس</button><button class="go2" style="margin:0" id="alo">رجّعتلها / صرفت منها</button></div><button class="go2" id="back">رجوع</button>`,()=>{
-    $('#cls').onclick=closeSheet;$('#back').onclick=openDebts;
+    $('#cls').onclick=closeSheet;$('#back').onclick=backTo||openDebts;
     $('#ali').onclick=()=>openAdd(null,'ain',{person:pid});$('#alo').onclick=()=>openAdd(null,'aout',{person:pid});
   });
 }
+/* the details behind one line of the net worth card */
+let backTo=null;
+function openNet(k){
+  if(k==='gold')return openGold();
+  const st=S.settings,nw=netWorth(),m=amanah(),li=(d,ic,bg,t,sub,v,c)=>`<button class="li" ${d}><span class="av" style="background:${bg}">${esc(ic)}</span><span class="txm"><b>${esc(t)}</b>${sub.filter(Boolean).map(x=>`<small style="white-space:normal">${x}</small>`).join('')}</span><span class="amt ${c}"><span class="num">${v}</span></span></button>`;
+  const n=x=>`<span class="num">${fmt(x)}</span>`,eg=(w,v)=>v*rateOf(w.cur);
+  const wl=w=>{const b=bal(w.id),h=amInWallet(m,w.id),o=eg(w,b-h);return li(`data-nw="${esc(w.id)}"`,ini(w.name),esc(w.color),w.name,[h>0.005?`فيها ${n(eg(w,b))}، منهم ${n(eg(w,h))} أمانات`:'كلها بتاعتك'],fmt(o),o<0?'neg':'')};
+  const last=p=>{const t=S.tx.filter(t=>(t.person===p.id&&(t.type==='dp'||t.type==='dr'))||(t.type==='exp'&&t.am===p.id&&t.amMode==='self')).sort((a,b)=>a.date<b.date?1:-1)[0];return t?'آخر حركة '+(+t.date.slice(8))+' '+MONTHS[+t.date.slice(5,7)-1]+': '+(t.type==='exp'?'صرفت من فلوسه لنفسك':DK[dkOf(t)][1])+' '+n(A(t))+(t.note?' · '+esc(t.note):''):'من رصيد البداية'};
+  const ppl=sg=>st.people.map(p=>({p,x:personNet(p)*sg})).filter(o=>o.x>0.005).sort((a,b)=>b.x-a.x).map(({p,x})=>li(`data-np="${esc(p.id)}"`,ini(p.name),'#7a4fc2',p.name,[esc(pInst(p,x*sg)),last(p)],fmt(x),sg>0?'pos':'neg')).join('');
+  const V={
+    own:()=>['فلوسك في المحافظ',nw.own,'',nw.held>0.005?`في المحافظ كلها ${n(nw.cash)}، منهم ${n(nw.held)} أمانات. الباقي بتاعك إنت.`:'كل اللي في المحافظ بتاعك.',st.wallets.filter(w=>w.include&&!w.invest&&!w.credit).map(wl).join('')],
+    inv:()=>['استثماراتك',nw.inv,'','قيمتها دلوقتي حسب آخر تحديث سجلته.',st.wallets.filter(w=>w.invest).map(wl).join('')],
+    rec:()=>['ليك عند الناس',nw.rec,'pos','اضغط على الاسم تشوف كل اللي حصل معاه.',ppl(1)],
+    pay:()=>['عليك للناس',nw.pay,'neg','اضغط على الاسم تشوف كل اللي حصل معاه.',ppl(-1)],
+    card:()=>['عليك للبنك',nw.card,'neg','الحد بتاع الكارت ناقص المتاح فيه. ده دين لازم يتسدد، حتى لو جزء منه مشتريات لحد تاني (وده بيبان في «ليك عند الناس»).',st.wallets.filter(w=>cardDebt(w)>0.005).map(w=>li(`data-nw="${esc(w.id)}"`,ini(w.name),esc(w.color),w.name,[`الحد ${n(w.limit)} · المتاح ${n(bal(w.id))}`],fmt(cardDebt(w)),'neg')).join('')],
+    amana:()=>['أمانات معاك',nw.amana,'amn','فلوس ناس سايبينها معاك. مش بتاعتك، ومش محسوبة في الصافي.',st.people.filter(p=>amTotal(m,p.id)>0.005).map(p=>li(`data-na="${esc(p.id)}"`,ini(p.name),'#b07d10',p.name,[esc(amParts(m,p.id))],fmt(amTotal(m,p.id)),'amn')).join('')]}[k]();
+  openSheet(`<div class="ph"><h3>${V[0]}</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="card" style="margin-top:0;background:var(--bg)"><div style="font-size:28px;font-weight:700" class="num ${V[2]}">${fmt(V[1])} ج.م</div><div class="note">${V[3]}</div></div>${V[4]}`,()=>{
+    $('#cls').onclick=closeSheet;backTo=()=>openNet(k);
+    document.querySelectorAll('#panel [data-nw]').forEach(b=>b.onclick=()=>openWallet(b.dataset.nw));
+    document.querySelectorAll('#panel [data-np]').forEach(b=>b.onclick=()=>openPerson(b.dataset.np));
+    document.querySelectorAll('#panel [data-na]').forEach(b=>b.onclick=()=>openAmLedger(b.dataset.na))});
+}
 function openDebts(){
+  backTo=null;
   const st=S.settings,P=st.people.map(p=>({p,x:pStatus(p)}));
   const mine=P.filter(o=>o.x.n>0).reduce((s,o)=>s+o.x.n,0),owe=-P.filter(o=>o.x.n<0).reduce((s,o)=>s+o.x.n,0),inJam=st.jam.reduce((s,j)=>s+Math.max(0,jamInfo(j).net),0);
   openSheet(`<div class="ph"><h3>الديون والجمعيات</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
@@ -1047,7 +1077,7 @@ function openPerson(id){
   <div class="fl">القسط الشهري <small>اختياري. لو الأقساط ليها مواعيد مختلفة استخدم «جدول الأقساط» فوق</small></div><input class="in num" id="pm" inputmode="decimal" value="${+p.monthly||''}" placeholder="مثلاً 1000">
   <div class="err" id="err"></div><button class="go" id="psv">حفظ</button>${isNew?'':'<button class="del" id="pdl">مسح</button>'}<button class="go2" id="back">رجوع</button>`,()=>{
     let sg=(+p.opening||0)<0?-1:1;
-    $('#cls').onclick=closeSheet;$('#back').onclick=openDebts;
+    $('#cls').onclick=closeSheet;$('#back').onclick=backTo||openDebts;
     document.querySelectorAll('[data-sg]').forEach(b=>b.onclick=()=>{sg=+b.dataset.sg;document.querySelectorAll('[data-sg]').forEach(z=>z.classList.toggle('on',z===b))});
     document.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>openPlan(p.id,b.dataset.plan));
     if($('#addplan'))$('#addplan').onclick=()=>openPlan(p.id,null);
