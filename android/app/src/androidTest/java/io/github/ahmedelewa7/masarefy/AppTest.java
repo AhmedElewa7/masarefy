@@ -11,6 +11,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
+import android.view.View;
+import android.provider.DocumentsContract;
+import android.app.NotificationManager;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -24,11 +27,19 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /** Runs the real app on a device with made-up data. */
 @RunWith(AndroidJUnit4.class)
@@ -45,6 +56,9 @@ public class AppTest {
 
     @Before public void clean() {
         data.delete();
+        Store.prefs(app).edit().clear().commit();
+        File[] old = new File(app.getFilesDir(), "history").listFiles();
+        if (old != null) for (File f : old) f.delete();
     }
 
     @After public void close() {
@@ -69,6 +83,15 @@ public class AppTest {
         ins.runOnMainSync(() -> activity.web.evaluateJavascript(code, v -> { out[0] = v; done.countDown(); }));
         assertTrue(done.await(20, TimeUnit.SECONDS));
         return out[0];
+    }
+
+    private void waitJs(String code) throws Exception {
+        for (int n = 0; n < 40 && !"true".equals(js(code)); n++) Thread.sleep(250);
+        assertEquals(code, "true", js(code));
+    }
+
+    private void seed() throws Exception {
+        Files.write(data.toPath(), BACKUP.getBytes(StandardCharsets.UTF_8));
     }
 
     private void shot(String name) throws Exception {
@@ -121,8 +144,9 @@ public class AppTest {
         UiObject2 b = ui.wait(Until.findObject(By.textContains("استرجاع نسخة")), 15000);
         assertNotNull(b);
         b.click();
-        for (int n = 0; n < 40 && !saved().contains("محفظة تجربة"); n++) Thread.sleep(250);
+        waitJs("!!document.querySelector('#rsok')");
         ins.removeMonitor(m);
+        js("document.querySelector('#rsok').click()");
         assertEquals(1, m.getHits());
         assertTrue(saved().contains("محفظة تجربة"));
     }
@@ -154,5 +178,117 @@ public class AppTest {
         ui.pressBack();
         Thread.sleep(1500);
         assertFalse(app.getPackageName().equals(ui.getCurrentPackageName()));
+    }
+
+    /** Uses the phone's real file picker to choose the backup file, then checks every change reaches it. */
+    @Test public void backupFileFollowsEveryChange() throws Exception {
+        seed();
+        open(new Intent());
+        String name = "backup-test-" + System.currentTimeMillis() + ".txt";
+        js("MasarefyApp.chooseBackup('" + name + "')");
+        UiObject2 save = ui.wait(Until.findObject(By.text(Pattern.compile("save", Pattern.CASE_INSENSITIVE)).enabled(true)), 20000);
+        assertNotNull(save);
+        shot("6-picker");
+        save.click();
+        for (int n = 0; n < 60 && Store.prefs(app).getLong("backupAt", 0) == 0; n++) Thread.sleep(250);
+        Uri file = Uri.parse(Store.prefs(app).getString("backup", ""));
+        String first = read(file);
+        assertTrue(first.startsWith("{\"app\":\"masarefy\","));
+        assertEquals(1, new JSONObject(first).getJSONArray("tx").length());
+
+        // a much shorter save must replace the whole file, with nothing left of the longer one
+        String small = "{\"settings\":{\"wallets\":[]},\"tx\":[]}";
+        js("MasarefyApp.save('" + small + "')");
+        for (int n = 0; n < 40 && read(file).length() >= first.length(); n++) Thread.sleep(250);
+        assertEquals("{\"app\":\"masarefy\"," + small.substring(1), read(file));
+        assertTrue(Store.prefs(app).getBoolean("backupOk", false));
+
+        // the file is gone: the app says so instead of pretending
+        DocumentsContract.deleteDocument(app.getContentResolver(), file);
+        js("MasarefyApp.save('" + small + "')");
+        for (int n = 0; n < 40 && Store.prefs(app).getBoolean("backupOk", true); n++) Thread.sleep(250);
+        assertFalse(Store.prefs(app).getBoolean("backupOk", true));
+    }
+
+    private String read(Uri u) throws Exception {
+        try (InputStream in = app.getContentResolver().openInputStream(u)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test public void previousDayIsKeptAndRestoreCanBeUndone() throws Exception {
+        seed();
+        assertTrue(data.setLastModified(System.currentTimeMillis() - 86400000L));
+        assertTrue(Store.save(app, "{\"settings\":{\"wallets\":[]},\"tx\":[]}"));
+        assertEquals(1, Store.history(app).length);
+        assertEquals(BACKUP, Store.readHistory(app, Store.history(app)[0]));
+        Store.keepBeforeRestore(app);
+        assertEquals(2, Store.history(app).length);
+        assertTrue(Store.history(app)[0].contains("_"));
+        for (int n = 0; n < 20; n++) {
+            data.setLastModified(System.currentTimeMillis() - (n + 2) * 86400000L);
+            Store.save(app, BACKUP);
+        }
+        assertEquals(14, Store.history(app).length);
+    }
+
+    @Test public void reminderOpensCloseDayAndStaysQuietOnceClosed() throws Exception {
+        ui.executeShellCommand("pm grant " + app.getPackageName() + " android.permission.POST_NOTIFICATIONS");
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        nm.cancelAll();
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        Files.write(data.toPath(), BACKUP.replace("\"v\":3", "\"v\":3,\"lastClose\":\"" + today + "\"").getBytes(StandardCharsets.UTF_8));
+        Store.prefs(app).edit().putString("reminder", "22:00").commit();
+        Intent fire = new Intent(app, Reminder.class).setAction(Reminder.FIRE);
+        app.sendBroadcast(fire);
+        Thread.sleep(2000);
+        assertEquals(0, nm.getActiveNotifications().length);
+        assertTrue(ui.executeShellCommand("dumpsys alarm").contains("masarefy.REMIND"));
+
+        seed();
+        app.sendBroadcast(fire);
+        for (int n = 0; n < 20 && nm.getActiveNotifications().length == 0; n++) Thread.sleep(250);
+        assertEquals(1, nm.getActiveNotifications().length);
+        ui.openNotification();
+        shot("7-notification");
+        Instrumentation.ActivityMonitor m = ins.addMonitor(MainActivity.class.getName(), null, false);
+        ui.wait(Until.findObject(By.textContains("قفلة اليوم")), 10000).click();
+        activity = (MainActivity) ins.waitForMonitorWithTimeout(m, 15000);
+        assertNotNull(activity);
+        waitJs("!!document.querySelector('#panel h3')&&document.querySelector('#panel h3').innerText.includes('قفلة اليوم')");
+        shot("8-close-day");
+    }
+
+    @Test public void lockHidesThePageUntilThePin() throws Exception {
+        seed();
+        ui.executeShellCommand("locksettings set-pin 1234");
+        try {
+            Store.prefs(app).edit().putBoolean("lock", true).commit();
+            activity = (MainActivity) ins.startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Thread.sleep(3000);
+            assertEquals(View.INVISIBLE, activity.web.getVisibility());
+            shot("9-lock");
+            ui.executeShellCommand("input text 1234");
+            ui.executeShellCommand("input keyevent 66");
+            for (int n = 0; n < 40 && activity.web.getVisibility() != View.VISIBLE; n++) Thread.sleep(250);
+            assertEquals(View.VISIBLE, activity.web.getVisibility());
+        } finally {
+            ui.executeShellCommand("locksettings clear --old 1234");
+        }
+    }
+
+    @Test public void widgetAndShortcutOpenNewEntry() throws Exception {
+        seed();
+        open(new Intent(MainActivity.ADD));
+        waitJs("!!document.querySelector('#panel h3')&&document.querySelector('#panel h3').innerText.includes('عملية جديدة')");
+        js("masarefyBack();document.querySelector('[data-tab=more]').click();document.querySelector('#n-bk').scrollIntoView()");
+        shot("10-more");
+        js("MasarefyApp.addWidget()");
+        Thread.sleep(2000);
+        shot("11-widget");
+        ui.pressBack();
     }
 }

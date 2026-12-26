@@ -1,18 +1,26 @@
 package io.github.ahmedelewa7.masarefy;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.util.AtomicFile;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
@@ -27,26 +35,34 @@ import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 
 /** Shows index.html from the app's own files and gives it storage, sharing and restore. */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String SHARED = "io.github.ahmedelewa7.masarefy.SHARED";
-    private static final int PICK = 1;
+    static final String ADD = "io.github.ahmedelewa7.masarefy.ADD";
+    static final String CLOSE_DAY = "io.github.ahmedelewa7.masarefy.CLOSE_DAY";
+    private static final int PICK = 1, BACKUP = 2, UNLOCK = 3, SET_LOCK = 4, NOTIFY = 5;
+    /** Coming back within a minute doesn't ask to unlock again. */
+    private static final long GRACE = 60_000;
     private static final int MAX_IMPORT = 20 * 1024 * 1024;
 
     WebView web;
     private ValueCallback<Uri[]> picker;
-    private AtomicFile store;
-    private volatile String pendingImport;
+    private volatile String pendingImport, pendingOpen;
+    private long leftAt;
+    private boolean unlocked, asking;
 
     private final BroadcastReceiver sharedReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -56,8 +72,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new AtomicFile(new File(getFilesDir(), "masarefy.json"));
-
         // status bar strip, page, then the navigation bar strip in the colour of the tab bar
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -93,14 +107,28 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(sharedReceiver, f, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(sharedReceiver, f);
 
-        if (state == null) readImport(getIntent());
+        if (state == null) readIntent(getIntent());
+        Reminder.schedule(this);
         web.loadUrl("https://" + HOST + "/index.html");
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        readImport(intent);
+        readIntent(intent);
         js("window.masarefyImport&&masarefyImport()");
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        Store.listener = () -> runOnUiThread(this::changed);
+        Store.backup(this, 0); // anything that didn't reach the backup file last time
+        applyLock();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        leftAt = SystemClock.elapsedRealtime();
+        Store.backup(this, 0);
     }
 
     @Override protected void onResume() {
@@ -127,6 +155,39 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Tells the page that something it shows about the app (backup, reminder, lock) changed. */
+    private void changed() {
+        if (!isDestroyed()) js("window.masarefyStatus&&masarefyStatus()");
+    }
+
+    /** For the notification and the widget: opens the app on "add" or "close the day". */
+    static PendingIntent open(Context c, String action) {
+        return PendingIntent.getActivity(c, 0, new Intent(action).setClass(c, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /* ---------- lock ---------- */
+
+    private Intent credential() {
+        KeyguardManager k = getSystemService(KeyguardManager.class);
+        return k.isDeviceSecure() ? k.createConfirmDeviceCredentialIntent(getString(R.string.unlock), null) : null;
+    }
+
+    /** With the lock on, hides the page until the phone's own fingerprint, face or PIN is confirmed. */
+    private void applyLock() {
+        boolean on = Store.prefs(this).getBoolean("lock", false);
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!on);
+        if (asking) return;
+        if (leftAt != 0 && SystemClock.elapsedRealtime() - leftAt > GRACE) unlocked = false;
+        // no screen lock on the phone any more: there is nothing to ask for
+        Intent ask = on && !unlocked ? credential() : null;
+        web.setVisibility(ask == null ? View.VISIBLE : View.INVISIBLE);
+        if (ask != null) {
+            asking = true;
+            startActivityForResult(ask, UNLOCK);
+        }
+    }
+
     private void js(String code) {
         web.evaluateJavascript(code, null);
     }
@@ -134,10 +195,12 @@ public class MainActivity extends Activity {
     /* ---------- restore ---------- */
 
     /** Keeps the text of a backup file shared into the app. The page asks before using it. */
-    private void readImport(Intent i) {
-        // reopened from the recent apps list: the same share is not a new request
-        if (i == null || !Intent.ACTION_SEND.equals(i.getAction())
-                || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+    private void readIntent(Intent i) {
+        // reopened from the recent apps list: the same intent is not a new request
+        if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (ADD.equals(i.getAction())) pendingOpen = "add";
+        if (CLOSE_DAY.equals(i.getAction())) pendingOpen = "close";
+        if (!Intent.ACTION_SEND.equals(i.getAction())) return;
         Uri uri = i.getParcelableExtra(Intent.EXTRA_STREAM);
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
             toast(R.string.not_backup);
@@ -164,37 +227,141 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (code == UNLOCK) {
+            asking = false;
+            leftAt = 0;
+            unlocked = result == RESULT_OK;
+            if (unlocked) web.setVisibility(View.VISIBLE);
+            else moveTaskToBack(true);
+            return;
+        }
+        if (code == SET_LOCK) {
+            asking = false;
+            if (result == RESULT_OK) {
+                boolean on = !Store.prefs(this).getBoolean("lock", false);
+                Store.prefs(this).edit().putBoolean("lock", on).apply();
+                unlocked = true;
+                applyLock();
+            }
+            changed();
+            return;
+        }
+        if (code == BACKUP) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(data.getData(),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    Store.setBackup(this, data.getData());
+                } catch (SecurityException e) {
+                    toast(R.string.cant_open);
+                }
+            }
+            changed();
+            return;
+        }
         if (code != PICK || picker == null) return;
         picker.onReceiveValue(result == RESULT_OK && data != null && data.getData() != null
                 ? new Uri[]{data.getData()} : null);
         picker = null;
     }
 
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        changed();
+    }
+
     /* ---------- what the page can call ---------- */
 
     private final class Bridge {
-        /** The saved data, or null on first run. Throws if it can't be read, so the page never saves over it. */
         @JavascriptInterface public String load() throws IOException {
-            synchronized (store) {
-                File base = store.getBaseFile();
-                if (!base.exists() && !new File(base.getPath() + ".bak").exists()) return null;
-                return new String(store.readFully(), StandardCharsets.UTF_8);
-            }
+            return Store.load(MainActivity.this);
         }
 
         @JavascriptInterface public boolean save(String json) {
-            synchronized (store) {
-                FileOutputStream out = null;
-                try {
-                    out = store.startWrite();
-                    out.write(json.getBytes(StandardCharsets.UTF_8));
-                    store.finishWrite(out);
-                    return true;
-                } catch (IOException e) {
-                    store.failWrite(out);
-                    return false;
+            return Store.save(MainActivity.this, json);
+        }
+
+        @JavascriptInterface public String history() {
+            return new JSONArray(Arrays.asList(Store.history(MainActivity.this))).toString();
+        }
+
+        @JavascriptInterface public String readHistory(String name) throws IOException {
+            return Store.readHistory(MainActivity.this, name);
+        }
+
+        @JavascriptInterface public void keepBeforeRestore() {
+            Store.keepBeforeRestore(MainActivity.this);
+        }
+
+        /** What the page shows about the app: backup file, reminder, lock. */
+        @JavascriptInterface public String status() throws JSONException {
+            SharedPreferences p = Store.prefs(MainActivity.this);
+            String uri = p.getString("backup", null);
+            return new JSONObject()
+                    .put("backup", uri != null)
+                    .put("drive", uri != null && uri.startsWith("content://com.google.android.apps.docs"))
+                    .put("backupOk", p.getBoolean("backupOk", true))
+                    .put("backupAt", p.getLong("backupAt", 0))
+                    .put("reminder", p.getString("reminder", ""))
+                    .put("notify", getSystemService(NotificationManager.class).areNotificationsEnabled())
+                    .put("lock", p.getBoolean("lock", false))
+                    .put("canLock", getSystemService(KeyguardManager.class).isDeviceSecure())
+                    .put("canPin", AppWidgetManager.getInstance(MainActivity.this).isRequestPinAppWidgetSupported())
+                    .toString();
+        }
+
+        /** Lets the user pick where the one backup file lives. */
+        @JavascriptInterface public void chooseBackup(String name) {
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, name), BACKUP));
+        }
+
+        @JavascriptInterface public void stopBackup() {
+            Store.setBackup(MainActivity.this, null);
+        }
+
+        /** "HH:mm", or "" for no reminder. */
+        @JavascriptInterface public void setReminder(String time) {
+            Store.prefs(MainActivity.this).edit().putString("reminder", time).apply();
+            runOnUiThread(() -> {
+                Reminder.schedule(MainActivity.this);
+                if (!time.isEmpty() && Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
                 }
-            }
+            });
+        }
+
+        @JavascriptInterface public void openNotificationSettings() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+        }
+
+        /** Turning the lock on or off both need the fingerprint or PIN first. */
+        @JavascriptInterface public void toggleLock() {
+            runOnUiThread(() -> {
+                Intent ask = credential();
+                if (ask != null) {
+                    asking = true;
+                    startActivityForResult(ask, SET_LOCK);
+                    return;
+                }
+                Store.prefs(MainActivity.this).edit().putBoolean("lock", false).apply();
+                applyLock();
+                changed();
+            });
+        }
+
+        @JavascriptInterface public void addWidget() {
+            runOnUiThread(() -> AppWidgetManager.getInstance(MainActivity.this).requestPinAppWidget(
+                    new ComponentName(MainActivity.this, QuickWidget.class), null, null));
+        }
+
+        /** "add", "close" or null: what the notification, widget or shortcut asked for. */
+        @JavascriptInterface public String takeOpen() {
+            String s = pendingOpen;
+            pendingOpen = null;
+            return s;
         }
 
         @JavascriptInterface public String takeImport() {
@@ -206,7 +373,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String version() {
             try {
                 return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            } catch (PackageManager.NameNotFoundException e) {
                 return "";
             }
         }
@@ -230,7 +397,7 @@ public class MainActivity extends Activity {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Intent chooser = Intent.createChooser(send, title, picked.getIntentSender())
                     // sharing a backup back into this app makes no sense
-                    .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[]{getComponentName()});
+                    .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{getComponentName()});
             runOnUiThread(() -> startActivity(chooser));
             return true;
         }

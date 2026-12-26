@@ -223,7 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-26';
+const APP_VER='2026-12-26b';
 // set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
 const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
@@ -251,7 +251,7 @@ const dkOf=t=>t.dk&&DK[t.dk]?t.dk:(t.type==='dr'?'borrow':'repay');
 /* ---------- storage ---------- */
 let setRef=null,txCol=null,writing=Promise.resolve(),pendingSettings=null;
 function lsGet(){if(NAT){const r=NAT.load();return r?JSON.parse(r):null}try{return JSON.parse(localStorage.getItem('masarefy')||'null')}catch(e){return null}}
-function lsSet(){if(NAT){if(!NAT.save(JSON.stringify({settings:S.settings,tx:S.tx})))toast('ماقدرتش أحفظ، اتأكد إن في مساحة على الموبايل');if(S.tx.length&&$('#imp0'))$('#banner').innerHTML='';return}try{localStorage.setItem('masarefy',JSON.stringify({settings:S.settings,tx:S.tx}))}catch(e){}}
+function lsSet(){if(NAT){if(!NAT.save(JSON.stringify({settings:S.settings,tx:S.tx,at:Date.now()})))toast('ماقدرتش أحفظ، اتأكد إن في مساحة على الموبايل');if(S.tx.length&&$('#imp0'))$('#banner').innerHTML='';return}try{localStorage.setItem('masarefy',JSON.stringify({settings:S.settings,tx:S.tx,at:Date.now()}))}catch(e){}}
 function saveSettings(){
   if(S.mode!=='db'){lsSet();return}
   pendingSettings=JSON.parse(JSON.stringify(S.settings));
@@ -285,18 +285,78 @@ let shared=null;
 function bootNative(fresh){
   window.masarefyBack=()=>{if($('#sheet').classList.contains('open')){closeSheet();return true}if(U.tab!=='home'){U.tab='home';window.scrollTo(0,0);render();return true}return false};
   window.masarefyShared=()=>{const f=shared;shared=null;f&&f(true)};
-  window.masarefyImport=()=>{const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
+  let seen='';
+  window.masarefyStatus=()=>{const n=natStatus(),k=[n.backup,n.backupOk,n.reminder,n.notify,n.lock,U.tab==='more'?n.backupAt:0].join();if(k===seen)return;seen=k;
+    if(!$('#sheet').classList.contains('open'))render();else if($('#bkst'))openBackup();else if($('#rmst'))openReminder()};
+  window.masarefyImport=()=>{const o=NAT.takeOpen();if(o==='add')openAdd(null);if(o==='close')openClose();const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
   if(!CSS.supports('color','light-dark(#fff,#000)'))$('#banner').innerHTML='<div class="warn">الألوان ممكن تظهر غلط. حدّث «Android System WebView» من Google Play وافتح التطبيق تاني.</div>';
   else if(fresh){$('#banner').innerHTML='<div class="card" style="margin:0 0 12px"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
   masarefyImport();
 }
+const natStatus=()=>JSON.parse(NAT.status());
+const stampTxt=ms=>{const d=new Date(ms);return ds(d)===today()?'النهارده '+pad(d.getHours())+':'+pad(d.getMinutes()):d.getDate()+' '+MONTHS[d.getMonth()]+' '+pad(d.getHours())+':'+pad(d.getMinutes())};
+function natReminders(){
+  const n=natStatus(),card=(ic,bg,t,d,b)=>`<div class="card remind"><span class="av" style="background:${bg}">${ic}</span><span class="txm"><b>${t}</b><small style="white-space:normal">${d}</small></span>${b}</div>`;
+  return (!S.tx.length?'':!n.backup?card('ن','#546e7a','خلّي النسخة الاحتياطية تتعمل لوحدها','ملف واحد على Drive بيتحدّث بعد كل عملية','<button class="chip on" id="dobk">فعّلها</button>')
+    :!n.backupOk?card('!','#d93a40','النسخة الاحتياطية ماتحدّثتش','آخر نسخة وصلت: '+(n.backupAt?stampTxt(n.backupAt):'لسه'),'<button class="chip on" id="dobk">شوفها</button>'):'')
+   +(S.tx.length&&!n.reminder&&!S.settings.noRemind?card('🌙','#2f6fdb','تحب أفكّرك بقفلة اليوم؟','إشعار كل ليلة لو لسه ماقفلتش','<button class="chip on" id="dorm">فعّله</button><button class="chip" id="norm">لأ</button>'):'');
+}
+function natHomeBind(){
+  if($('#dobk'))$('#dobk').onclick=openBackup;if($('#dorm'))$('#dorm').onclick=openReminder;
+  if($('#norm'))$('#norm').onclick=()=>{S.settings.noRemind=true;saveSettings();render()};
+}
+function natCard(){
+  const n=natStatus(),li=(id,ic,bg,t,d)=>`<button class="li" id="${id}"><span class="av" style="background:${bg}">${ic}</span><span class="txm"><b>${t}</b><small style="white-space:normal">${d}</small></span></button>`;
+  return `<section class="card">`+li('n-bk','ن','#17a957','النسخة الاحتياطية',!n.backup?'مش متفعّلة، اضغط عشان تفعّلها':n.backupOk?'بتتحدّث لوحدها ✓'+(n.backupAt?' · آخر مرة '+stampTxt(n.backupAt):''):'ماتحدّثتش آخر مرة، اضغط وشوف السبب')
+   +li('n-rm','🌙','#2f6fdb','تذكير قفلة اليوم',!n.reminder?'مش متفعّل':!n.notify?'الإشعارات مقفولة من إعدادات الموبايل':'كل ليلة الساعة <span class="num">'+esc(n.reminder)+'</span>')
+   +(n.canLock||n.lock?li('n-lk','ق','#7a4fc2','قفل التطبيق بالبصمة',n.lock?'شغال ✓ · اضغط عشان توقفه':'مش متفعّل · اضغط عشان تشغّله'):'')
+   +(n.canPin?li('n-wd','+','#0f8ad6','زرار سريع على الشاشة الرئيسية','تسجّل عملية من غير ما تدوّر على التطبيق'):'')+`</section>`;
+}
+function natCardBind(){
+  $('#n-bk').onclick=openBackup;$('#n-rm').onclick=openReminder;
+  if($('#n-lk'))$('#n-lk').onclick=()=>NAT.toggleLock();if($('#n-wd'))$('#n-wd').onclick=()=>NAT.addWidget();
+}
+function openBackup(){
+  const n=natStatus(),H=JSON.parse(NAT.history()).map(name=>{try{const d=parseBackup(NAT.readHistory(name));return d&&{name,d}}catch(e){return null}}).filter(Boolean);
+  const hl=x=>{const [d,h]=x.name.split('_');return h?'قبل استرجاع يوم '+dayTxt(d)+' <span class="num">'+esc(h.slice(0,5).replace('-',':'))+'</span>':'آخر يوم '+dayTxt(d)};
+  const dayTxt=d=>+d.slice(8)+' '+MONTHS[+d.slice(5,7)-1];
+  openSheet(`<div class="ph" id="bkst"><h3>النسخة الاحتياطية</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  ${n.backup?`<div class="card" style="margin-top:0;background:var(--bg)"><b>${n.backupOk?'شغالة ✓':'ماتحدّثتش آخر مرة'}</b><div class="note">ملف واحد بيتحدّث لوحده بعد كل عملية. آخر تحديث: ${n.backupAt?stampTxt(n.backupAt):'لسه'}</div></div>
+   ${n.backupOk?'':'<div class="warn" style="margin-top:10px">اتأكد من النت وإن الملف لسه موجود. لو اتمسح، اختار مكان جديد.</div>'}
+   ${n.drive?'':'<div class="warn" style="margin-top:10px">الملف مش على Google Drive، فلو كان على الموبايل نفسه هيضيع معاه.</div>'}
+   <button class="go2" id="bkset">غيّر مكان النسخة</button><button class="go2" id="bkoff">وقّف النسخ التلقائي</button>`
+  :`<div class="note">بتختار المكان مرة واحدة، وبعدها ملف واحد بيتحدّث لوحده بعد كل عملية. مفيش نسخ كتير تتلخبط فيها.</div>
+   <div class="card" style="background:var(--bg)"><div>1. اضغط الزرار تحت.</div><div>2. من القايمة ☰ اختار <b>Drive</b>، وادخل على الفولدر اللي بتحط فيه النسخ.</div><div>3. اضغط <b>حفظ</b> من غير ما تغيّر الاسم.</div></div>
+   <button class="go" id="bkset">اختار مكان النسخة</button>`}
+  <div class="fl" style="margin-top:18px">نسخ الأيام اللي فاتت <small>على الموبايل بس، للطوارئ</small></div>
+  ${H.map((x,i)=>`<button class="li" data-h="${i}"><span class="av" style="background:#546e7a">ن</span><span class="txm"><b>${hl(x)}</b><small><span class="num">${x.d.tx.length}</span> عملية</small></span></button>`).join('')||'<div class="note">لسه مفيش. كل يوم بيتحفظ لوحده، والأقدم بيتمسح لوحده.</div>'}`,()=>{
+    $('#cls').onclick=closeSheet;$('#bkset').onclick=()=>NAT.chooseBackup('نسخة مصاريفي (تلقائية).txt');
+    if($('#bkoff'))$('#bkoff').onclick=e=>{const b=e.currentTarget;if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}NAT.stopBackup();openBackup()};
+    document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>confirmRestore(H[+b.dataset.h].d))});
+}
+function openReminder(){
+  const n=natStatus();
+  openSheet(`<div class="ph" id="rmst"><h3>تذكير قفلة اليوم 🌙</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="note">إشعار كل ليلة لو لسه ماقفلتش اليوم. ممكن يتأخر كام دقيقة عشان البطارية.</div>
+  ${n.reminder&&!n.notify?'<div class="warn" style="margin-top:10px">الإشعارات مقفولة للتطبيق، فالتذكير مش هيظهر.</div><button class="go2" id="rmset">افتح إعدادات الإشعارات</button>':''}
+  <div class="fl">الساعة كام؟</div><input class="in num" type="time" id="rmt" value="${esc(n.reminder||'22:00')}">
+  <button class="go" id="rmok">${n.reminder?'حفظ':'فعّل التذكير'}</button>${n.reminder?'<button class="go2" id="rmoff">وقّف التذكير</button>':''}`,()=>{
+    $('#cls').onclick=closeSheet;if($('#rmset'))$('#rmset').onclick=()=>NAT.openNotificationSettings();
+    $('#rmok').onclick=()=>{const v=$('#rmt').value;if(!/^\d\d:\d\d$/.test(v))return;NAT.setReminder(v);closeSheet();toast('هفكّرك كل ليلة الساعة '+v)};
+    if($('#rmoff'))$('#rmoff').onclick=()=>{NAT.setReminder('');S.settings.noRemind=true;saveSettings();closeSheet()}});
+}
+/* every restore goes through here: it says what would be lost, and asks twice when something would */
 function confirmRestore(d){
-  const last=d.tx.reduce((m,t)=>t&&t.date>m?t.date:m,'');
+  const last=d.tx.reduce((m,t)=>t&&t.date>m?t.date:m,''),was=new Map(d.tx.map(t=>[t&&t.id,JSON.stringify(t)])),have=new Set(S.tx.map(t=>t.id));
+  const lost=S.tx.filter(t=>!was.has(t.id)),chg=S.tx.filter(t=>was.has(t.id)&&was.get(t.id)!==JSON.stringify(t)),back=d.tx.filter(t=>t&&!have.has(t.id)).length,bad=lost.length+chg.length;
+  const row=t=>`<div>• <span class="num">${esc(t.date)}</span> · <span class="num">${fmt(t.amount)}</span>${catOf(t)?' · '+esc(catOf(t).name):''}</div>`;
   openSheet(`<div class="ph"><h3>استرجاع نسخة احتياطية</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
-  <div class="card" style="margin-top:0;background:var(--bg)">النسخة فيها <b class="num">${d.tx.length}</b> عملية، آخرهم يوم <b class="num">${esc(last||'-')}</b>.</div>
-  <div class="note">هتتحط مكان اللي في التطبيق دلوقتي (<span class="num">${S.tx.length}</span> عملية).</div>
-  <button class="go" id="rsok">استرجع النسخة</button><button class="go2" id="rsno">إلغاء</button>`,()=>{
-    $('#cls').onclick=$('#rsno').onclick=closeSheet;$('#rsok').onclick=()=>{restore(d);closeSheet()}});
+  <div class="card" style="margin-top:0;background:var(--bg)">النسخة فيها <b class="num">${d.tx.length}</b> عملية، آخرهم يوم <b class="num">${esc(last||'-')}</b>.<div class="note">على الموبايل دلوقتي <span class="num">${S.tx.length}</span> عملية${d.at?' · النسخة اتحفظت '+stampTxt(d.at):''}</div></div>
+  ${bad?`<div class="warn" style="margin-top:10px"><b>استنى! النسخة دي أقدم من اللي على الموبايل.</b>${lost.length?`<div>هيتمسح <b class="num">${lost.length}</b> عملية مش موجودين فيها:</div>${lost.slice(-3).reverse().map(row).join('')}${lost.length>3?'<div>وغيرهم…</div>':''}`:''}${chg.length?`<div>و<b class="num">${chg.length}</b> عملية هيرجعوا لشكلهم قبل ما تعدّلهم.</div>`:''}</div>`
+   :`<div class="note" style="margin-top:10px">${S.tx.length?back?'مفيش حاجة هتتمسح، وهيزيد <span class="num">'+back+'</span> عملية.':'نفس العمليات اللي على الموبايل بالظبط.':''}</div>`}
+  <button class="${bad?'go2':'go'}" id="rsok">${bad?'استرجعها برضه':'استرجع النسخة'}</button><button class="${bad?'go':'go2'}" id="rsno">إلغاء</button>`,()=>{
+    $('#cls').onclick=$('#rsno').onclick=closeSheet;
+    $('#rsok').onclick=()=>{const b=$('#rsok');if(bad&&!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}if(NAT&&S.tx.length)NAT.keepBeforeRestore();restore(d);closeSheet()}});
 }
 
 /* ---------- money logic ---------- */
@@ -415,7 +475,7 @@ function renderHome(){
     return n<0?`<div class="card remind"><span class="av" style="background:#7a4fc2">${esc(ini(p.name))}</span><span class="txm"><b>قسطك لـ ${esc(p.name)} ${lbl}</b><small>لسه ماسجلتش إنك دفعته · <span class="num">${fmt(amt)}</span></small></span><button class="chip on" data-payp="${esc(p.id)}">سددته</button></div>`
     :`<div class="card remind"><span class="av" style="background:#7a4fc2">${esc(ini(p.name))}</span><span class="txm"><b>${esc(p.name)} لسه مدفعلكش قسط ${lbl}</b><small>القسط <span class="num">${fmt(amt)}</span> · ليك عنده <span class="num">${fmt(n)}</span></small></span><button class="chip on" data-getp="${esc(p.id)}">دفعلي</button></div>`}).join('');
   const lb=S.settings.lastBackup,bd=lb?Math.round((new Date(today()+'T12:00')-new Date(lb+'T12:00'))/864e5):null;
-  const brem=S.tx.length&&(bd===null||bd>=7)?`<div class="card remind"><span class="av" style="background:#546e7a">ن</span><span class="txm"><b>${bd===null?'لسه ماعملتش نسخة احتياطية':'بقالك '+bd+' يوم من غير نسخة احتياطية'}</b><small>عشان بياناتك متضيعش لو حصل حاجة للموبايل</small></span><button class="chip on" id="dobak">اعملها</button></div>`:'';
+  const brem=NAT?natReminders():S.tx.length&&(bd===null||bd>=7)?`<div class="card remind"><span class="av" style="background:#546e7a">ن</span><span class="txm"><b>${bd===null?'لسه ماعملتش نسخة احتياطية':'بقالك '+bd+' يوم من غير نسخة احتياطية'}</b><small>عشان بياناتك متضيعش لو حصل حاجة للموبايل</small></span><button class="chip on" id="dobak">اعملها</button></div>`:'';
   const cmo=today().slice(0,7),dd=+today().slice(8);
   const rrem=S.settings.rec.filter(r=>r.mode==='ask'&&r.last<cmo&&dd>=Math.min(+r.day,28)).map(r=>`<div class="card remind"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))} ميعاده الشهر ده</b><small><span class="num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span> · يوم ${r.day}</small></span><button class="chip on" data-recgo="${esc(r.id)}">سجّلها</button><button class="chip" data-recskip="${esc(r.id)}">تخطّى</button></div>`).join('');
   const vrem=S.settings.lastReview!==cmo&&dd>=+S.settings.reviewDay?`<div class="card remind"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>وقت مراجعة الأرصدة</b><small>قارن كل محفظة بالرصيد الحقيقي في البنك أو في إيدك</small></span><button class="chip on" id="dorev">راجع</button></div>`:'';
@@ -435,6 +495,7 @@ function renderHome(){
   $('#mnext').onclick=()=>{U.month=shiftMonth(U.month,1);render()};
   const qi=$('#q');qi.oninput=()=>{U.q=qi.value;const p=qi.selectionStart;renderHome();const n=$('#q');n.focus();n.setSelectionRange(p,p)};
   if($('#clrw'))$('#clrw').onclick=()=>{U.wal=null;render()};
+  if(NAT)natHomeBind();
   if($('#dobak'))$('#dobak').onclick=exportJSON;
   if($('#dorev'))$('#dorev').onclick=openReview;
   if($('#doclose'))$('#doclose').onclick=openClose;
@@ -534,13 +595,13 @@ function renderMore(){
    <button class="li" id="m-rec"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>المصاريف المتكررة</b><small>الحاجات اللي بتتكرر كل شهر</small></span></button>
    <button class="li" id="m-close"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>عدّ الكاش وقارن البنك كل ليلة · ${S.settings.lastClose===today()?'قفلت النهارده ✓':'آخر قفلة: '+esc(S.settings.lastClose||'لسه')}</small></span></button>
    <button class="li" id="m-rev"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>مراجعة الأرصدة</b><small>قارن التطبيق بالحقيقة · التذكير يوم ${esc(S.settings.reviewDay)} كل شهر</small></span></button>
-   <button class="li" id="m-rates"><span class="av" style="background:#c9a227">$</span><span class="txm"><b>العملات وسعر الدهب</b><small>دولار ${esc(fmt(S.settings.cur?.USD?.r||0))} · عيار 21 ${esc(fmt(S.settings.gold?.price?.[21]||0))}</small></span></button></section>
-  <section class="card"><h2>نسخة احتياطية</h2><div class="note">نزّل كل معاملاتك ملف تفتحه بإكسيل، أو احفظ نسخة كاملة ترجعها بعدين. «استرجاع» بيحط النسخة مكان البيانات اللي على الموبايل.</div>
+   <button class="li" id="m-rates"><span class="av" style="background:#c9a227">$</span><span class="txm"><b>العملات وسعر الدهب</b><small>دولار ${esc(fmt(S.settings.cur?.USD?.r||0))} · عيار 21 ${esc(fmt(S.settings.gold?.price?.[21]||0))}</small></span></button></section>${NAT?natCard():''}
+  <section class="card"><h2>${NAT?'نسخة بإيدك':'نسخة احتياطية'}</h2><div class="note">نزّل كل معاملاتك ملف تفتحه بإكسيل، أو احفظ نسخة كاملة ترجعها بعدين. «استرجاع» بيحط النسخة مكان البيانات اللي على الموبايل.</div>
    <button class="go2" id="csv">تنزيل المعاملات (Excel / CSV)</button><button class="go2" id="bak">نسخة احتياطية (ابعتها لـ Drive أو واتساب)</button>
    <label class="go2" style="display:grid;place-items:center" for="imp">استرجاع نسخة احتياطية</label><input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden></section>
-  <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${NAT?NAT.version()+' · ':''}${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
+  <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${NAT?NAT.version()+' · ':''}${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده${NAT?'، ومعاها النسخة الاحتياطية في المكان اللي إنت اخترته. لو الموبايل ضاع، نزّل التطبيق تاني واسترجع منها.':' بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها.'} آخر نسخة بإيدك: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
   $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
-  $('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
+  if(NAT)natCardBind();$('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
 }
 
 /* ---------- sheet ---------- */
@@ -1056,14 +1117,14 @@ function exportCSV(){
   const csv='﻿'+rows.map(r=>r.map(v=>{v=String(v);if(/^[=+\-@]/.test(v)&&isNaN(+v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
   download('masarefy-'+today()+'.csv',csv);
 }
-async function exportJSON(){const ok=await download('masarefy-backup-'+today()+'.json',JSON.stringify({app:'masarefy',settings:S.settings,tx:S.tx},null,1));if(ok){S.settings.lastBackup=today();saveSettings();render();toast('اتعملت نسخة احتياطية ✓')}}
+async function exportJSON(){const ok=await download('masarefy-backup-'+today()+'.json',JSON.stringify({app:'masarefy',settings:S.settings,tx:S.tx,at:Date.now()},null,1));if(ok){S.settings.lastBackup=today();saveSettings();render();toast('اتعملت نسخة احتياطية ✓')}}
 function parseBackup(text){let d;try{d=JSON.parse(text)}catch(x){return null}
   return d&&d.settings&&Array.isArray(d.tx)&&Array.isArray(d.settings.wallets)?d:null}
 function restore(d){S.settings=d.settings;S.tx=d.tx.filter(t=>t&&t.id&&t.type);
   lsSet();toast('اترجعت '+S.tx.length+' عملية ✓');U.tab='home';render()}
 function importJSON(e){
   const f=e.target.files[0];if(!f)return;const rd=new FileReader();
-  rd.onload=()=>{const d=parseBackup(rd.result);if(!d){toast('الملف ده مش نسخة احتياطية سليمة');return}e.target.value='';restore(d)};
+  rd.onload=()=>{const d=parseBackup(rd.result);if(!d){toast('الملف ده مش نسخة احتياطية سليمة');return}e.target.value='';confirmRestore(d)};
   rd.readAsText(f);
 }
 

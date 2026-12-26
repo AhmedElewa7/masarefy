@@ -1,6 +1,8 @@
 <resources>
     <color name="page">#f3f5f4</color>
     <color name="bar">#ffffff</color>
+    <color name="ink">#14201a</color>
+    <color name="green">#17a957</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
         <item name="android:colorAccent">#17a957</item>

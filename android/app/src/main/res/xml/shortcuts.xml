@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:enabled="true" android:icon="@drawable/sc_add" android:shortcutShortLabel="@string/widget_add">
+        <intent android:action="io.github.ahmedelewa7.masarefy.ADD" android:targetPackage="io.github.ahmedelewa7.masarefy" android:targetClass="io.github.ahmedelewa7.masarefy.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="close" android:enabled="true" android:icon="@drawable/sc_close" android:shortcutShortLabel="@string/close_day">
+        <intent android:action="io.github.ahmedelewa7.masarefy.CLOSE_DAY" android:targetPackage="io.github.ahmedelewa7.masarefy" android:targetClass="io.github.ahmedelewa7.masarefy.MainActivity" />
+    </shortcut>
+</shortcuts>
