@@ -42,9 +42,11 @@ jobs:
           adb install debug/app-debug.apk
           adb install androidTest/debug/app-debug-androidTest.apk
           adb shell am instrument -w io.github.ahmedelewa7.masarefy.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/out/result.txt
+          # the lock depends on timing: twice more
+          for i in 1 2; do adb shell am instrument -w -e class io.github.ahmedelewa7.masarefy.AppTest#lockAlwaysHasAWayIn io.github.ahmedelewa7.masarefy.test/androidx.test.runner.AndroidJUnitRunner | tee -a /tmp/out/result.txt; done
           adb logcat -d -s AndroidRuntime chromium TestRunner
           adb pull /sdcard/shots /tmp/out/shots || true
-          grep -q '^OK (' /tmp/out/result.txt
+          [ "$(grep -c '^OK (' /tmp/out/result.txt)" = 3 ]
       - name: Put the APK and test results on the android-build branch
         if: always()
         run: |

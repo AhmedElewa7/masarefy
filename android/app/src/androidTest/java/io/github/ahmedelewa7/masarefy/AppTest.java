@@ -299,10 +299,12 @@ public class AppTest {
         Thread.sleep(2000);
     }
 
+    private static final BySelector PIN_FIELD = By.clazz("android.widget.EditText"), PIN = By.clazz("android.widget.EditText").focused(true);
+
     /** The app is covered, and there is a way in: the system prompt, or our button that brings it back. */
     private void passLock(String when) throws Exception {
         assertEquals(when + ": covered", View.VISIBLE, lockVisibility());
-        BySelector pin = By.clazz("android.widget.EditText").focused(true);
+        BySelector pin = PIN;
         boolean asked = ui.wait(Until.hasObject(pin), 6000);
         android.util.Log.i("TestRunner", "LOCK " + when + (asked ? ": system prompt" : ": our button"));
         if (!asked) {
@@ -366,8 +368,12 @@ public class AppTest {
 
             ui.pressHome();
             launcher();
-            ui.pressBack();
-            Thread.sleep(1500);
+            assertTrue("prompt to refuse", ui.wait(Until.hasObject(PIN), 10000));
+            // with the keyboard open, the first back only closes the keyboard
+            for (int n = 1; n <= 3 && ui.hasObject(PIN_FIELD); n++) {
+                ui.pressBack();
+                android.util.Log.i("TestRunner", "LOCK back " + n + ": prompt gone " + ui.wait(Until.gone(PIN_FIELD), 3000));
+            }
             shot("12-prompt-dismissed");
             assertEquals("dismissed", View.VISIBLE, lockVisibility());
             assertNotNull("saying no leaves the button", ui.wait(Until.findObject(
@@ -400,6 +406,10 @@ public class AppTest {
             assertEquals("theme change doesn't lock", View.GONE, lockVisibility());
         } catch (Throwable e) {
             shot("0-lock-failure");
+            java.io.ByteArrayOutputStream tree = new java.io.ByteArrayOutputStream();
+            ui.dumpWindowHierarchy(tree); // the system prompt is black in screenshots
+            for (String l : tree.toString("UTF-8").split("<node")) if (l.contains("text=\"") && !l.contains("text=\"\"") || l.contains("EditText"))
+                android.util.Log.i("TestRunner", "LOCK sees" + l.substring(0, Math.min(230, l.length())));
             throw e;
         } finally {
             MainActivity.grace = 60_000;
