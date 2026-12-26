@@ -357,6 +357,8 @@ public class AppTest {
             Thread.sleep(1500);
             shot("12-prompt-dismissed");
             assertEquals("dismissed", View.VISIBLE, lockVisibility());
+            assertNotNull("saying no leaves the button", ui.wait(Until.findObject(
+                    By.pkg(app.getPackageName()).text(app.getString(R.string.unlock))), 5000));
             passLock("prompt dismissed");
 
             ui.pressHome();

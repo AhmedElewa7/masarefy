@@ -138,6 +138,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
+        if (refused) asked = refused = false;
         Store.backup(this, 0);
     }
 
@@ -149,7 +150,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         if (unlocked) leftAt = SystemClock.elapsedRealtime();
-        if (prompt == null) asked = false; // ask by itself again next time
+        if (prompt == null && !refused) asked = false; // ask by itself again next time
         web.onPause();
         super.onPause();
     }
@@ -190,7 +191,7 @@ public class MainActivity extends Activity {
     private static long leftAt;
 
     private CancellationSignal prompt;
-    private boolean asked;
+    private boolean asked, refused;
 
     /** An opaque cover with a button, so there is always a way in even if the system prompt never shows or never answers. */
     private View lockScreen() {
@@ -277,6 +278,8 @@ public class MainActivity extends Activity {
                         prompt = null;
                         // the system closed it (screen off, another app): ask again on the way back
                         if (e == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) asked = false;
+                        // the user said no: leave them the button, don't ask again until they come back
+                        else refused = true;
                     }
                 });
     }
