@@ -105,7 +105,7 @@ public class AppTest {
         return new String(Files.readAllBytes(data.toPath()), StandardCharsets.UTF_8);
     }
 
-    // off public void firstRunThenSharedBackupIsRestoredAndKept() throws Exception {
+    @org.junit.Ignore @Test public void firstRunThenSharedBackupIsRestoredAndKept() throws Exception {
         open(new Intent());
         shot("1-first-run");
         assertEquals("true", js("[...document.fonts].filter(f=>f.status==='loaded').length>=4"));
@@ -126,13 +126,13 @@ public class AppTest {
         assertTrue(js("document.body.innerText").contains("750"));
     }
 
-    // off public void openedByShare() throws Exception {
+    @org.junit.Ignore @Test public void openedByShare() throws Exception {
         open(shareBackup());
         for (int n = 0; n < 20 && !"true".equals(js("!!document.querySelector('#rsok')")); n++) Thread.sleep(250);
         assertEquals("true", js("!!document.querySelector('#rsok')"));
     }
 
-    // off public void restoreFromFilePicker() throws Exception {
+    @org.junit.Ignore @Test public void restoreFromFilePicker() throws Exception {
         Uri file = ShareProvider.write(app, "b.txt", BACKUP);
         IntentFilter f = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
         f.addCategory(Intent.CATEGORY_OPENABLE);
@@ -151,7 +151,7 @@ public class AppTest {
         assertTrue(saved().contains("محفظة تجربة"));
     }
 
-    // off public void backupOpensShareSheet() throws Exception {
+    @org.junit.Ignore @Test public void backupOpensShareSheet() throws Exception {
         Files.write(data.toPath(), BACKUP.getBytes(StandardCharsets.UTF_8));
         open(new Intent());
         js("document.querySelector('[data-tab=more]').click();document.querySelector('#bak').click()");
@@ -166,7 +166,7 @@ public class AppTest {
         ui.pressBack();
     }
 
-    // off public void backButtonClosesSheetThenLeaves() throws Exception {
+    @org.junit.Ignore @Test public void backButtonClosesSheetThenLeaves() throws Exception {
         open(new Intent());
         js("document.querySelector('#fab').click()");
         shot("5-add");
@@ -181,7 +181,7 @@ public class AppTest {
     }
 
     /** Uses the phone's real file picker to choose the backup file, then checks every change reaches it. */
-    // off public void backupFileFollowsEveryChange() throws Exception {
+    @org.junit.Ignore @Test public void backupFileFollowsEveryChange() throws Exception {
         seed();
         open(new Intent());
         String name = "backup-test-" + System.currentTimeMillis() + ".txt";
@@ -219,7 +219,7 @@ public class AppTest {
         }
     }
 
-    // off public void previousDayIsKeptAndRestoreCanBeUndone() throws Exception {
+    @org.junit.Ignore @Test public void previousDayIsKeptAndRestoreCanBeUndone() throws Exception {
         seed();
         assertTrue(data.setLastModified(System.currentTimeMillis() - 86400000L));
         assertTrue(Store.save(app, "{\"settings\":{\"wallets\":[]},\"tx\":[]}"));
@@ -235,7 +235,7 @@ public class AppTest {
         assertEquals(14, Store.history(app).length);
     }
 
-    // off public void reminderOpensCloseDayAndStaysQuietOnceClosed() throws Exception {
+    @org.junit.Ignore @Test public void reminderOpensCloseDayAndStaysQuietOnceClosed() throws Exception {
         ui.executeShellCommand("pm grant " + app.getPackageName() + " android.permission.POST_NOTIFICATIONS");
         NotificationManager nm = app.getSystemService(NotificationManager.class);
         nm.cancelAll();
@@ -262,7 +262,7 @@ public class AppTest {
         shot("8-close-day");
     }
 
-    // off public void lockHidesThePageUntilThePin() throws Exception {
+    @org.junit.Ignore @Test public void lockHidesThePageUntilThePin() throws Exception {
         seed();
         ui.executeShellCommand("locksettings set-pin 1234");
         try {
@@ -280,7 +280,7 @@ public class AppTest {
         }
     }
 
-    // off public void widgetAndShortcutOpenNewEntry() throws Exception {
+    @org.junit.Ignore @Test public void widgetAndShortcutOpenNewEntry() throws Exception {
         seed();
         open(new Intent(MainActivity.ADD));
         waitJs("!!document.querySelector('#panel h3')&&document.querySelector('#panel h3').innerText.includes('عملية جديدة')");
