@@ -311,9 +311,22 @@ public class AppTest {
             b.click();
             assertTrue(when + ": the button brings the prompt", ui.wait(Until.hasObject(pin), 10000));
         }
-        ui.executeShellCommand("input text 1234");
-        ui.executeShellCommand("input keyevent 66");
-        for (int n = 0; n < 40 && lockVisibility() != View.GONE; n++) Thread.sleep(250);
+        for (int tries = 0; tries < 2 && lockVisibility() != View.GONE; tries++) {
+            if (tries > 0) {
+                // the first PIN can land in the phone's own lock screen or in a prompt that is just closing: the way in has to still be there
+                android.util.Log.i("TestRunner", "LOCK " + when + ": asked again; keyguard " + app.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
+                        + ", front " + ui.getCurrentPackageName() + ", field " + ui.hasObject(pin) + ", button " + ui.hasObject(By.text(app.getString(R.string.unlock))));
+                if (!ui.hasObject(pin)) {
+                    UiObject2 b = ui.findObject(By.pkg(app.getPackageName()).text(app.getString(R.string.unlock)));
+                    assertNotNull(when + ": still a way in", b);
+                    b.click();
+                    assertTrue(when + ": the button still brings the prompt", ui.wait(Until.hasObject(pin), 10000));
+                }
+            }
+            ui.executeShellCommand("input text 1234");
+            ui.executeShellCommand("input keyevent 66");
+            for (int n = 0; n < 40 && lockVisibility() != View.GONE; n++) Thread.sleep(250);
+        }
         assertEquals(when + ": open", View.GONE, lockVisibility());
         assertEquals(when + ": in front", app.getPackageName(), ui.getCurrentPackageName());
         assertTrue(when + ": page shows", js("document.body.innerText").contains("750"));
@@ -395,19 +408,20 @@ public class AppTest {
         }
     }
 
-    /** Own 750 + invested 500 + owed to me 3000 - owed 400 - card 3000; the 200 held for someone stays out, and every line opens its details. */
+    /** Own 750 + invested 500 + owed to me 3000 - owed 400 - my part of the card 2000. The 200 held for someone
+     *  and the 1000 of the card that someone else will pay stay out; every line opens its details. */
     @Test public void netWorthLinesOpenTheirDetails() throws Exception {
         String b = BACKUP.replace("\"color\":\"#17a957\"}],\"exp\"", "\"color\":\"#17a957\"},"
                         + "{\"id\":\"w2\",\"name\":\"كارت تجربة\",\"opening\":7000,\"include\":true,\"credit\":true,\"limit\":10000,\"color\":\"#17a957\"},"
                         + "{\"id\":\"w3\",\"name\":\"استثمار تجربة\",\"opening\":500,\"include\":true,\"invest\":true,\"color\":\"#17a957\"}],\"exp\"")
-                .replace("\"people\":[]", "\"people\":[{\"id\":\"p1\",\"name\":\"شخص أول\",\"opening\":3000},{\"id\":\"p2\",\"name\":\"شخص تاني\",\"opening\":-400}]")
+                .replace("\"people\":[]", "\"people\":[{\"id\":\"p1\",\"name\":\"شخص أول\",\"opening\":3000},{\"id\":\"p2\",\"name\":\"شخص تاني\",\"opening\":-400},{\"id\":\"p3\",\"name\":\"شخص تالت\",\"opening\":1000,\"onCard\":true}]")
                 .replace("\"tx\":[", "\"tx\":[{\"id\":\"t2\",\"type\":\"ain\",\"amount\":200,\"date\":\"2026-12-21\",\"person\":\"p2\",\"wallet\":\"w1\"},");
         Files.write(data.toPath(), b.getBytes(StandardCharsets.UTF_8));
         open(new Intent(Intent.ACTION_MAIN));
         js("document.querySelector('[data-tab=wallets]').click()");
-        assertEquals("\"850|750|500|3000|400|3000|200\"", js("(n=>[n.net,n.own,n.inv,n.rec,n.pay,n.card,n.amana].join('|'))(netWorth())"));
+        assertEquals("\"1850|750|500|3000|400|2000|200|1000\"", js("(n=>[n.net,n.own,n.inv,n.rec,n.pay,n.card,n.amana,n.others].join('|'))(netWorth())"));
         shot("14-net");
-        String[][] lines = {{"own", "محفظة تجربة"}, {"inv", "استثمار تجربة"}, {"rec", "شخص أول"}, {"pay", "شخص تاني"}, {"card", "كارت تجربة"}, {"amana", "شخص تاني"}};
+        String[][] lines = {{"own", "محفظة تجربة"}, {"inv", "استثمار تجربة"}, {"rec", "شخص أول"}, {"pay", "شخص تاني"}, {"card", "كارت تجربة"}, {"amana", "شخص تاني"}, {"others", "شخص تالت"}};
         for (String[] l : lines) {
             js("document.querySelector('[data-net=" + l[0] + "]').click()");
             waitJs("document.querySelectorAll('#panel .li').length===1&&document.querySelector('#panel .li').innerText.includes('" + l[1] + "')");
