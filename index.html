@@ -223,7 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-26d';
+const APP_VER='2026-12-26e';
 // set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
 const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
@@ -287,12 +287,12 @@ function bootNative(fresh){
   window.masarefyShared=()=>{const f=shared;shared=null;f&&f(true)};
   let seen='';
   window.masarefyStatus=()=>{const n=natStatus(),k=[n.backup,n.backupState,n.reminder,n.notify,n.lock,U.tab==='more'?n.backupAt:0].join();if(k===seen)return;seen=k;
-    if(!$('#sheet').classList.contains('open'))render();else if($('#bkst'))openBackup();else if($('#rmst'))openReminder()};
+    if(!$('#sheet').classList.contains('open'))render();else if($('#bkst'))openBackup();else if($('#rmst'))openReminder();else if($('#drm'))openDue()};
   window.masarefyBackup=s=>{const drive=natStatus().drive;
     if(s==='ok')toast(drive?'النسخة الاحتياطية اتبعتت لـ Drive ✓':'النسخة الاحتياطية اتحدّثت ✓');
     else if(s==='waiting')toast('مفيش نت. النسخة هتتبعت لوحدها أول ما يرجع',4000);
     else toast('⚠️ النسخة الاحتياطية ماتحدّثتش. شوفها من «المزيد»',6000)};
-  window.masarefyImport=()=>{const o=NAT.takeOpen();if(o==='add')openAdd(null);if(o==='close')openClose();const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
+  window.masarefyImport=()=>{const o=NAT.takeOpen();if(o==='add')openAdd(null);if(o==='close')openClose();if(o==='due')openDue();if(o==='report'&&S.settings.plan)openReport(-1);const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
   if(!CSS.supports('color','light-dark(#fff,#000)'))$('#banner').innerHTML='<div class="warn">الألوان ممكن تظهر غلط. حدّث «Android System WebView» من Google Play وافتح التطبيق تاني.</div>';
   else if(fresh){$('#banner').innerHTML='<div class="card" style="margin:0 0 12px"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
   masarefyImport();
@@ -412,6 +412,71 @@ function netWorth(){const m=amanah(),st=S.settings,sum=(L,f)=>L.reduce((s,w)=>s+
   let rec=0,pay=0;st.people.forEach(p=>{const n=personNet(p);if(n>0)rec+=n;else pay-=n});
   const o=cardOthers(),card=o.debt-o.sum,own=cash-held;rec-=o.sum;
   return{cash,held,own,inv,gold,rec,pay,card,others:o.sum,by:o.by,debt:o.debt,amana:held+sum(I,h),net:own+inv+gold+rec-pay-card}}
+/* ---------- the month from payday to payday: budget, dates, report ---------- */
+const dTxt=d=>+d.slice(8)+' '+MONTHS[+d.slice(5,7)-1], dayDiff=(a,b)=>Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/864e5);
+const nmOf=x=>String(x||'').replace(/\s+/g,''), isUnk=t=>t.type==='adj'||nmOf(t.sub)===nmOf(UNK_SUB);
+/* a budget month starts when that month's salary is logged (it can come a few days early or late), or on the payday itself */
+function payStart(ym){const nom=ym+'-'+pad(Math.min(+S.settings.plan?.day||1,28)),a=addDays(nom,-6),b=addDays(nom,4);
+  const sal=S.tx.filter(t=>t.type==='inc'&&inRange(t,a,b)&&/راتب|مرتب/.test(catOf(t)?.name||'')).sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:(x.created||0)-(y.created||0))[0];
+  return{ym,date:sal?sal.date:nom,sal}}
+/* on payday itself, what was logged before the salary and what a recount found missing belong to the month before */
+const sinceP=(t,p)=>t.date>p.date||(t.date===p.date&&(!p.sal||((t.created||0)>=(p.sal.created||0)&&!isUnk(t))));
+function period(off=0){let ym=today().slice(0,7);if(payStart(ym).date>today())ym=shiftMonth(ym,-1);else if(payStart(shiftMonth(ym,1)).date<=today())ym=shiftMonth(ym,1);
+  ym=shiftMonth(ym,off);const a=payStart(ym),b=payStart(shiftMonth(ym,1));return{a,b,end:addDays(b.date,-1),has:t=>sinceP(t,a)&&!sinceP(t,b)}}
+/* core: the essential categories and charity. The monthly work transport has its own money, so it is in neither */
+function bucket(t){if(t.type!=='exp'||!isMine(t))return null;const c=catOf(t);
+  if(/المواصلات/.test(c?.name||'')&&/مواصلات(ال)?شغل/.test(nmOf(t.det+' '+t.sub+' '+t.note)))return'work';
+  return (t.pri||c?.pri||'عادي')==='أساسي'||nmOf(t.sub)==='الصدقة'?'core':'normal'}
+function periodSpend(P,skip){const o={core:0,normal:0,work:0,sadaqa:0,unk:0,adj:0};
+  S.tx.forEach(t=>{if(!P.has(t)||(skip&&skip(t)))return;o.normal+=FE(t);const b=bucket(t);
+    if(b){o[b]+=A(t);if(nmOf(t.sub)==='الصدقة')o.sadaqa+=A(t);if(isUnk(t))o.unk+=A(t)}
+    else if(t.type==='adj'&&t.wallet&&!W(t.wallet)?.invest&&!W(t.wallet)?.credit)o.adj+=A(t)});
+  const lost=Math.max(0,-o.adj);o.normal+=lost;o.unk+=lost;return o}
+/* monthly payments that are still to be logged inside this budget month */
+function recLeft(P,skipToday){const o={core:0,normal:0,work:0};(S.settings.rec||[]).forEach(r=>{if(r.tpl.type!=='exp')return;const b=bucket(r.tpl);if(!b)return;
+    for(let m=shiftMonth(r.last,1),g=0;g<3;g++,m=shiftMonth(m,1)){const d=m+'-'+pad(Math.min(+r.day,dim(m)));if(d>P.end)break;if(d>=P.a.date)o[b]+=A(r.tpl)}
+    if(skipToday&&r.paidOn===today())o[b]+=A(r.tpl)});return o}
+function budget(){const pl=S.settings.plan;if(!pl)return null;const P=period(),t0=today(),days=dayDiff(t0,P.end)+1;
+  const left=skipToday=>{const x=periodSpend(P,skipToday?t=>t.date===t0:null),rc=recLeft(P,skipToday);
+    return{x,rc,core:pl.core-x.core-Math.max(0,(+pl.sadaqa||0)-x.sadaqa)-rc.core,normal:pl.normal-x.normal-rc.normal}};
+  const now=left(false),was=left(true),sum=now.core+now.normal,wasSum=was.core+was.normal,m=amanah();
+  /* never more than the money that is really there: own money above each wallet's floor, less what is due to people before payday */
+  const free=S.settings.wallets.filter(w=>w.include&&!w.invest&&!w.credit).reduce((s,w)=>{const b=bal(w.id);return s+Math.max(0,Math.min(b-amInWallet(m,w.id),b-(+w.floor||0)))*rateOf(w.cur)},0);
+  const owed=dueList().filter(d=>d.dir==='out'&&d.kind==='debt'&&d.date<=P.end).reduce((s,d)=>s+d.amount,0),sad=Math.max(0,(+pl.sadaqa||0)-now.x.sadaqa);
+  const cash=free-owed-sad-now.rc.core-now.rc.normal-now.rc.work,used=wasSum-sum,left0=Math.min(sum,cash),daily=Math.max(0,left0+used)/days;
+  return{P,days,now,sum,cash,left:left0,byCash:cash<sum-0.5,used,daily,today:Math.floor(Math.max(0,daily-used)),over:used>daily+0.5,next:days>1?Math.floor(Math.max(0,left0)/(days-1)):0,sad,owed}}
+/* the day a person's monthly payment falls on: written on their page, else the day it was last paid */
+const payDay=p=>+p.day||+(S.tx.filter(t=>t.person===p.id&&(t.type==='dp'||t.type==='dr')).sort((a,b)=>a.date<b.date?1:-1)[0]?.date.slice(8)||1);
+const cardDay=w=>+w.dueDay||+(S.settings.people.find(p=>onCardP(p)&&(p.plans||[]).length)?.plans[0].day||0);
+/* everything with a date: what is coming up to pay, and what others are due to pay */
+function dueList(){const t0=today(),cm=t0.slice(0,7),far=addDays(t0,62),L=[],add=(date,name,amount,dir,kind,x)=>{if(amount>0.005&&date<=far)L.push({date,name,amount,dir,kind,...x})};
+  const at=(m,d)=>m+'-'+pad(Math.min(d,dim(m)));
+  S.settings.people.forEach(p=>{const n=personNet(p);if(Math.abs(n)<0.005)return;const sc=planSched(p,n),dir=n<0?'out':'in',x={person:p.id};
+    if(sc&&sc.open.length)sc.months.forEach(ym=>{const its=sc.open.filter(i=>i.ym===ym);add(its[0].due,p.name,its.reduce((s,i)=>s+i.left,0),dir,'debt',x)});
+    else if(+p.monthly>0){const paid=S.tx.some(t=>t.person===p.id&&t.date.slice(0,7)===cm&&t.type===(n<0?'dp':'dr'));let left=Math.abs(n);
+      for(let m=paid?shiftMonth(cm,1):cm,i=0;i<3&&left>0.005;i++,m=shiftMonth(m,1)){const a=Math.min(+p.monthly,left);add(at(m,payDay(p)),p.name,a,dir,'debt',x);left-=a}}
+    else if(p.due)add(p.due,p.name,Math.abs(n),dir,'debt',x)});
+  (S.settings.jam||[]).forEach(j=>{const i=jamInfo(j);if(!i.active)return;const d=+(S.tx.filter(t=>t.jam===j.id&&t.type==='jp').sort((a,b)=>a.date<b.date?1:-1)[0]?.date.slice(8)||1),m=i.paidThis?shiftMonth(cm,1):cm;if(m<=i.end)add(at(m,d),j.name,+j.monthly,'out','debt',{jam:j.id})});
+  const nw=netWorth();S.settings.wallets.forEach(w=>{const day=cardDay(w);if(!(cardDebt(w)>0.5)||!day)return;const last=S.tx.reduce((d,t)=>t.type==='tr'&&t.to===w.id&&t.date>d?t.date:d,'');
+    let m=cm;while(at(m,day)<t0||addDays(at(m,day),-STMT_DAYS)<=last)m=shiftMonth(m,1);const due=at(m,day);
+    const oth=S.settings.people.filter(p=>nw.by[p.id]).reduce((s,p)=>{const sc=planSched(p,personNet(p));return s+(sc?Math.min(nw.by[p.id],sc.open.filter(i=>i.due<=due&&addDays(i.due,-STMT_DAYS)>last).reduce((q,i)=>q+i.left,0)):0)},0);
+    add(due,w.name,Math.min(cardDebt(w),Math.max(0,cardDebt(w)-nw.others)+oth),'out','card',{wallet:w.id,approx:true})});
+  (S.settings.rec||[]).forEach(r=>{if(r.tpl.type!=='exp')return;for(let m=shiftMonth(r.last,1),g=0;g<3;g++,m=shiftMonth(m,1))add(at(m,+r.day),recName(r),A(r.tpl),'out','rec',{rec:r.id,auto:r.mode==='auto'})});
+  const pl=S.settings.plan;if(pl&&+pl.sadaqa>0){const P=period(),g=+pl.sadaqa-periodSpend(P).sadaqa;if(g>0.005)add(P.end,'الصدقة',g,'out','sadaqa');else add(P.b.date,'الصدقة',+pl.sadaqa,'out','sadaqa')}
+  return L.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:b.amount-a.amount)}
+/* notifications: the day before each date, and the report on payday. The app shows them, this only says what and when */
+let sentDues='';
+function sendDues(){if(!NAT||!NAT.setDues)return;const t0=today(),by={};
+  if(!S.settings.noDueRemind)dueList().forEach(d=>{const on=addDays(d.date,-1);if(on>=t0)(by[on]=by[on]||[]).push((d.dir==='in'?'ليك عند ':'')+d.name+' '+(d.approx?'حوالي ':'')+fmt(Math.round(d.amount)))});
+  const L=Object.entries(by).map(([d,x])=>({d,t:'مواعيد بكرة',x:x.join('\n'),o:'due'}));
+  if(S.settings.plan&&!S.settings.noDueRemind)[0,1].forEach(i=>{const d=period(i).b.date;L.push({d,t:'تقرير الشهر جاهز',x:'شوف صرفت كام، وعلى إيه، وقصاد الشهر اللي قبله.',o:'report'})});
+  const j=JSON.stringify(L);if(j!==sentDues){sentDues=j;NAT.setDues(j)}}
+/* one budget month for the report */
+function monthReport(off,cut){const P=period(off);if(cut!=null){const has=P.has,to=addDays(P.a.date,cut);P.has=t=>has(t)&&t.date<=to}const x=periodSpend(P),g={},inc={};let paid=0;
+  S.tx.forEach(t=>{if(!P.has(t))return;if(t.type==='inc'){const n=catOf(t)?.name||'أخرى';inc[n]=(inc[n]||0)+A(t)}if(t.type==='dp'&&dkOf(t)==='repay')paid+=A(t);if(t.type==='jp')paid+=A(t);
+    const b=bucket(t);if(b&&b!=='work'){const c=catOf(t),k=t.sub||c?.name||'أخرى';(g[k]=g[k]||{k,v:0,color:c?.color||'#546e7a'}).v+=A(t)}});
+  const income=Object.values(inc).reduce((s,v)=>s+v,0),out=x.core+x.normal+x.work;
+  return{P,x,inc,income,out,paid,items:Object.values(g).sort((a,b)=>b.v-a.v),any:S.tx.some(P.has)}}
 const inRange=(t,a,b)=>t.date>=a&&t.date<=b;
 function spent(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)?s+(t.type==='exp'&&isMine(t)?A(t):0)+FE(t):s,0)}
 function spentFor(a,b){return S.tx.reduce((s,t)=>inRange(t,a,b)&&t.type==='exp'&&!isMine(t)?s+A(t):s,0)}
@@ -470,6 +535,7 @@ function render(){
     subs.forEach(([sn,dl])=>{if(!c.subs.includes(sn))c.subs.push(sn);if(dl.length)c.det[sn]=[...new Set([...(c.det[sn]||[]),...dl])]})});S.settings.v=3;saveSettings()}
   document.querySelectorAll('nav.tabs [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===U.tab));
   ({home:renderHome,stats:renderStats,wallets:renderWallets,more:renderMore})[U.tab]();
+  sendDues();
 }
 function txRow(t){const x=txView(t);return `<button class="tx" data-tx="${esc(t.id)}"><span class="av" style="background:${esc(x.color)}">${esc(x.letter)}</span><span class="txm"><b>${esc(x.name)}</b><small>${esc(x.sub)}</small></span><span class="amt ${x.cls}"><span class="num">${esc(x.txt)}</span>${x.fee?`<small>+${esc(fmtC(x.fee,x.cur))} رسوم</small>`:''}</span></button>`}
 function renderHome(){
@@ -498,11 +564,13 @@ function renderHome(){
   const hr=new Date().getHours(),pendN=S.tx.filter(x=>x.pend).length;
   const crem=S.tx.length&&S.settings.lastClose!==t&&hr>=19?`<div class="card remind"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>دقيقتين: سجّل اللي ناقص من رسايل البنك، وعدّ الكاش اللي معاك</small></span><button class="chip on" id="doclose">يلا</button></div>`:'';
   const pnrem=pendN&&!U.pend?`<div class="card remind"><span class="av" style="background:#f08c1a">⚡</span><span class="txm"><b>عندك ${pendN} عملية محتاجة تكملة</b><small>اتسجلت بسرعة من غير قسم، كمّلها وانت فاكر</small></span><button class="chip on" id="dopend">كمّلها</button></div>`:'';
+  const frem=S.settings.wallets.filter(w=>+w.floor>0&&!w.credit&&bal(w.id)<w.floor-0.005).map(w=>`<div class="card remind"><span class="av" style="background:#d93a40">!</span><span class="txm"><b>${esc(w.name)} تحت حد الأمان</b><small>فيها <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span> والحد <span class="num">${esc(fmtC(w.floor,w.cur))}</span></small></span></div>`).join('');
+  const lp=S.settings.plan?period(-1):null,rprem=lp&&dayDiff(lp.b.date,t)<=7&&S.settings.lastReport!==lp.a.ym&&S.tx.some(lp.has)?`<div class="card remind"><span class="av" style="background:#2f6fdb">ت</span><span class="txm"><b>تقرير الشهر اللي فات جاهز</b><small>صرفت كام وعلى إيه</small></span><button class="chip on" id="dorep">شوفه</button></div>`:'';
   const wf=U.wal||U.pend?`<div class="chips" style="margin-top:10px">${U.wal?`<button class="chip on" id="clrw">${esc(W(U.wal)?.name||'')} ✕</button>`:''}${U.pend?'<button class="chip on" id="clrp">⚡ محتاجة تكملة ✕</button>':''}</div>`:'';
   $('#view').innerHTML=`
   <section class="hero"><div class="lbl">معاك دلوقتي</div><div class="big num">${fmt(total())} <span style="font-size:16px">ج.م</span></div>${(()=>{const m=amanah(),h=S.settings.wallets.filter(w=>w.include&&!w.invest).reduce((s,w)=>s+amInWallet(m,w.id)*rateOf(w.cur),0);return h>0.005?`<div class="amline">منهم <b class="num">${fmt(h)}</b> فلوس ناس (أمانة) · فلوسك إنت <b class="num">${fmt(total()-h)}</b></div>`:''})()}
    <div class="row"><div><small>النهارده</small><b class="num">${fmt(spent(t,t))}</b></div><div><small>امبارح</small><b class="num">${fmt(spent(y,y))}</b></div><div><small>الأسبوع</small><b class="num">${fmt(spent(weekStart(),t))}</b></div><div><small>الشهر</small><b class="num">${fmt(spent(t.slice(0,8)+'01',t))}</b></div></div>
-   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${crem}${pnrem}${vrem}${rrem}${rem}${prem}${brem}
+   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${budgetCard()}${rprem}${frem}${crem}${pnrem}${vrem}${rrem}${rem}${prem}${brem}
   <div class="bar"><button class="mbtn" id="mprev" aria-label="الشهر اللي فات">›</button><div class="mname">${U.pend?'كل الشهور':mLabel(U.month)}</div><button class="mbtn" id="mnext" aria-label="الشهر الجاي">‹</button></div>
   <div class="sum3"><div><small>دخل</small><b class="num pos">${fmt(inc)}</b></div><div><small>مصروف</small><b class="num neg">${fmt(ex)}</b></div><div><small>الفرق</small><b class="num ${inc-ex<0?'neg':'pos'}">${fmt(inc-ex)}</b></div></div>
   <input class="search" id="q" placeholder="دوّر على عملية، قسم، ملاحظة…" value="${esc(U.q)}">${wf}
@@ -514,12 +582,21 @@ function renderHome(){
   if(NAT)natHomeBind();
   if($('#dobak'))$('#dobak').onclick=exportJSON;
   if($('#dorev'))$('#dorev').onclick=openReview;
+  if($('#dorep'))$('#dorep').onclick=()=>openReport(-1);
+  if($('#bgo'))$('#bgo').onclick=openBudget;if($('#bset'))$('#bset').onclick=openPlanSet;if($('#dgo'))$('#dgo').onclick=openDue;
   if($('#doclose'))$('#doclose').onclick=openClose;
   if($('#dopend'))$('#dopend').onclick=()=>{U.pend=true;U.q='';render()};
   if($('#clrp'))$('#clrp').onclick=()=>{U.pend=false;render()};
   document.querySelectorAll('[data-recgo]').forEach(b=>b.onclick=()=>{const r=S.settings.rec.find(x=>x.id===b.dataset.recgo);if(!r)return;const d=today().slice(0,8)+pad(Math.min(+r.day,28));openAdd(null,r.tpl.type,{...JSON.parse(JSON.stringify(r.tpl)),amountTxt:String(r.tpl.amount),date:d,recId:r.id,id:uid(),created:Date.now()})});
   document.querySelectorAll('[data-recskip]').forEach(b=>b.onclick=()=>{const r=S.settings.rec.find(x=>x.id===b.dataset.recskip);if(r){r.last=today().slice(0,7);saveSettings();render()}});
 }
+function budgetBars(b){const pl=S.settings.plan;return [['الأساسي',b.now.core,pl.core,'var(--g)'],['العادي',b.now.normal,pl.normal,'#f08c1a']].map(([l,v,t,c])=>`<div class="prog"><div class="pt"><span>${l}</span><span class="num ${v<0?'neg':''}">${v<0?'عديت الحد بـ '+fmt(Math.round(-v)):'فاضل '+fmt(Math.round(v))+' من '+fmt(t)}</span></div><div class="track"><i style="width:${v<0?100:Math.min(100,100-v/(t||1)*100)}%;background:${v<0?'var(--red)':c}"></i></div></div>`).join('')}
+function budgetCard(){
+  if(!S.tx.length)return'';if(!S.settings.plan)return`<div class="card remind"><span class="av" style="background:#17a957">ج</span><span class="txm"><b>تقدر تصرف كام النهارده؟</b><small style="white-space:normal">اكتب ميزانية الشهر مرة واحدة، والتطبيق يقولك كل يوم</small></span><button class="chip on" id="bset">ظبطها</button></div>`;
+  const b=budget(),n=dueList().find(d=>d.dir==='out');
+  return`<section class="card"><button id="bgo" style="all:unset;display:block;width:100%;cursor:pointer"><div class="note">${b.over?'خلصت مصروف النهارده':'تقدر تصرف النهارده'}</div><div style="font-size:30px;font-weight:700" class="num ${b.over||!b.today?'neg':'pos'}">${fmt(b.over?0:b.today)} ج.م</div>
+   <div class="note">${b.left<=0?'ميزانية الشهر خلصت. المرتب بعد '+b.days+' يوم.':b.over?`من بكرة <span class="num">${fmt(b.next)}</span> في اليوم، لحد ${dTxt(b.P.end)}`:`فاضل <span class="num">${fmt(Math.floor(b.left))}</span> لحد ${dTxt(b.P.end)} (${b.days} يوم)`}</div>${budgetBars(b)}</button>
+   ${n?`<button class="li" id="dgo" style="margin-top:12px;padding-bottom:0"><span class="txm"><small>أقرب ميعاد: ${esc(dTxt(n.date))}</small><b>${esc(n.name)}</b></span><span class="amt"><span class="num">${n.approx?'≈ ':''}${fmt(n.approx?Math.round(n.amount):n.amount)}</span></span><span class="note" aria-hidden="true">‹</span></button>`:''}</section>`}
 function periodRange(){
   const t=today(),ym=t.slice(0,7);
   if(U.period==='month')return monthRange(ym);
@@ -553,7 +630,7 @@ function renderStats(){
   const walletFees=st.wallets.map(w=>({w,v:S.tx.reduce((s,t)=>t.wallet===w.id&&inRange(t,a,b)?s+FE(t):s,0)})).filter(x=>x.v>0);
   const P=[['month','الشهر ده'],['last','الشهر اللي فات'],['3m','آخر 3 شهور'],['year','السنة دي'],['all','كل الوقت']];
   $('#view').innerHTML=`
-  <div class="chips sc">${P.map(([k,l])=>`<button class="chip ${U.period===k?'on':''}" data-prd="${k}">${l}</button>`).join('')}</div>
+  ${st.plan&&S.tx.length?'<button class="go2" id="orep" style="margin:0 0 12px">تقرير الشهر: من المرتب للمرتب</button>':''}<div class="chips sc">${P.map(([k,l])=>`<button class="chip ${U.period===k?'on':''}" data-prd="${k}">${l}</button>`).join('')}</div>
   <div class="note" style="margin-top:6px">من <span class="num">${a}</span> إلى <span class="num">${b}</span></div>
   <section class="card"><h2>ملخص الفترة</h2>
    <div class="kv"><span>الرصيد في الأول</span><b class="num">${fmt(start)}</b></div>
@@ -580,7 +657,7 @@ function renderStats(){
   <section class="card"><h2>آخر 12 شهر</h2><div class="months">${mdata.map(d=>`<div><div class="mcol"><i style="height:${d.i/mmax*100}%;background:var(--g)"></i><i style="height:${d.e/mmax*100}%;background:var(--red)"></i></div><div class="mlab">${MONTHS[+d.m.slice(5)-1].slice(0,3)}</div></div>`).join('')}</div>
    <div class="legend2"><span><i style="background:var(--g)"></i>دخل</span><span><i style="background:var(--red)"></i>مصروف</span></div></section>`;
   document.querySelectorAll('[data-prd]').forEach(b=>b.onclick=()=>{U.period=b.dataset.prd;render()});
-  $('#opendebts').onclick=openDebts;
+  $('#opendebts').onclick=openDebts;if($('#orep'))$('#orep').onclick=()=>openReport(0);
   document.querySelectorAll('[data-cs]').forEach(x=>x.onclick=()=>openCatStats(x.dataset.cs,a,b));
 }
 function walCard(w){const b=bal(w.id),c=w.cur||'EGP',ii=w.invest?investInfo(w):null;return `<button class="wal ${w.include||w.invest?'':'off'}" data-w="${esc(w.id)}" style="background:linear-gradient(135deg,${esc(w.color)},color-mix(in srgb,${esc(w.color)} 70%,#000))"><div class="wn">${esc(w.name)}</div><div class="wb num">${fmt(b)} <span style="font-size:15px">${esc(sym(c))}</span></div><div class="ws">${c!=='EGP'?'≈ '+fmt(b*rateOf(c))+' ج.م':w.invest?'قيمته دلوقتي':'الرصيد المتاح'}</div>${w.invest?(ii&&Math.abs(ii.pl)>0.005?`<span class="pill">${ii.pl>=0?'ربح':'خسارة'} <span class="num">${fmt(Math.abs(ii.pl))}</span></span>`:''):`<span class="pill">${w.include?'داخلة في الإجمالي':'مش داخلة في الإجمالي'}</span>`}${(()=>{const h=amInWallet(amanah(),w.id);return h>0.005?`<span class="pill">منها أمانات <span class="num">${esc(fmtC(h,c))}</span></span>`:''})()}${(()=>{const h=amInWallet(amanah(),w.id);return h>b+0.005?`<span class="pill" style="background:#d93a40">⚠ صرفت من فلوس ناس هنا <span class="num">${esc(fmtC(h-b,c))}</span></span>`:''})()}${w.credit&&+w.limit>0?`<span class="pill">عليك للبنك <span class="num">${fmt(Math.max(0,w.limit-b))}</span> من <span class="num">${fmt(w.limit)}</span></span>`:''}</button>`}
@@ -613,6 +690,8 @@ function renderMore(){
    <button class="li" id="m-exp"><span class="av" style="background:#17a957">ق</span><span class="txm"><b>أقسام المصروف</b><small>البنود الفرعية، الأولوية، الميزانية</small></span></button>
    <button class="li" id="m-inc"><span class="av" style="background:#4caf50">د</span><span class="txm"><b>أقسام الدخل</b><small>الراتب، المكافآت…</small></span></button>
    <button class="li" id="m-ppl"><span class="av" style="background:#7a4fc2">د</span><span class="txm"><b>الديون والجمعيات</b><small>السلف، الأقساط، الجمعيات، الأمانات</small></span></button>
+   <button class="li" id="m-bud"><span class="av" style="background:#17a957">م</span><span class="txm"><b>ميزانية الشهر وحدود الأمان</b><small>${S.settings.plan?'أساسي '+fmt(S.settings.plan.core)+' · عادي '+fmt(S.settings.plan.normal):'لسه ماتظبطتش'}</small></span></button>
+   <button class="li" id="m-due"><span class="av" style="background:#7a4fc2">ج</span><span class="txm"><b>اللي جاي عليك</b><small>الأقساط والمواعيد، واللي هيجيلك</small></span></button>
    <button class="li" id="m-rec"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>المصاريف المتكررة</b><small>الحاجات اللي بتتكرر كل شهر</small></span></button>
    <button class="li" id="m-close"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>عدّ الكاش وقارن البنك كل ليلة · ${S.settings.lastClose===today()?'قفلت النهارده ✓':'آخر قفلة: '+esc(S.settings.lastClose||'لسه')}</small></span></button>
    <button class="li" id="m-rev"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>مراجعة الأرصدة</b><small>قارن التطبيق بالحقيقة · التذكير يوم ${esc(S.settings.reviewDay)} كل شهر</small></span></button>
@@ -621,7 +700,7 @@ function renderMore(){
    <button class="go2" id="csv">تنزيل المعاملات (Excel / CSV)</button><button class="go2" id="bak">نسخة احتياطية (ابعتها لـ Drive أو واتساب)</button>
    <label class="go2" style="display:grid;place-items:center" for="imp">استرجاع نسخة احتياطية</label><input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden></section>
   <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${NAT?NAT.version()+' · ':''}${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده${NAT?'، ومعاها النسخة الاحتياطية في المكان اللي إنت اخترته. لو الموبايل ضاع، نزّل التطبيق تاني واسترجع منها.':' بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها.'} آخر نسخة بإيدك: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
-  $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
+  $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-bud').onclick=openPlanSet;$('#m-due').onclick=openDue;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
   if(NAT)natCardBind();$('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
 }
 
@@ -759,8 +838,11 @@ function doSave(again,quick){
   if((ty==='dp'||ty==='dr'||ty==='ain'||ty==='aout')&&!F.person)return e('اختار الشخص');
   if((ty==='jp'||ty==='jr')&&!F.jam)return e('اختار الجمعية');
   if(!F.date)return e('اختار التاريخ');
-  if(OUT.has(ty)&&!(ty==='exp'&&F.am)&&ty!=='aout'&&!(ty==='tr'&&F.amFor)&&F.wallet&&!F.warned){const old=F.isEdit?(S.tx.find(x=>x.id===F.id)):null;const mine=bal(F.wallet)+(old?-eff(old,F.wallet):0)-amInWallet(amanah(),F.wallet),need=amt+(+F.fee||0);
-    if(amInWallet(amanah(),F.wallet)>0.005&&need>mine+0.005){F.warned=true;return e('⚠ فلوسك انت في '+(W(F.wallet)?.name||'')+' '+fmtC(Math.max(0,mine),wc(F.wallet))+' بس، والباقي فلوس ناس. لو صرفت من فلوس حد اختار «من فلوس …» فوق، أو اختار محفظة تانية. ولو متأكد اضغط حفظ تاني.')}}
+  const sig=[ty,amt,F.fee,F.wallet].join(),fw=W(F.wallet);
+  if(OUT.has(ty)&&+fw?.floor>0&&!fw.credit&&F.warned!==sig){const old=F.isEdit?S.tx.find(x=>x.id===F.id):null,was=bal(F.wallet)+(old?-eff(old,F.wallet):0),aft=was-amt-(+F.fee||0),c=wc(F.wallet);
+    if(!F.noBal&&aft<fw.floor-0.005){F.warned=sig;return e('⚠ كده '+fw.name+' هتبقى '+fmtC(Math.round(aft*100)/100,c)+'، وحد الأمان '+fmtC(fw.floor,c)+'. ناقص عنه '+fmtC(Math.round((fw.floor-aft)*100)/100,c)+'. ادفع من محفظة تانية، ولو متأكد اضغط حفظ تاني.')}}
+  if(OUT.has(ty)&&!(ty==='exp'&&F.am)&&ty!=='aout'&&!(ty==='tr'&&F.amFor)&&F.wallet&&F.warned!==sig){const old=F.isEdit?(S.tx.find(x=>x.id===F.id)):null;const mine=bal(F.wallet)+(old?-eff(old,F.wallet):0)-amInWallet(amanah(),F.wallet),need=amt+(+F.fee||0);
+    if(amInWallet(amanah(),F.wallet)>0.005&&need>mine+0.005){F.warned=sig;return e('⚠ فلوسك انت في '+(W(F.wallet)?.name||'')+' '+fmtC(Math.max(0,mine),wc(F.wallet))+' بس، والباقي فلوس ناس. لو صرفت من فلوس حد اختار «من فلوس …» فوق، أو اختار محفظة تانية. ولو متأكد اضغط حفظ تاني.')}}
   const srcP=ty==='aout'?F.person:(ty==='exp'?F.am:null);let amSrc=null;
   if(srcP){amSrc=F.amSrc;if(!amSrc)return e('اختار فلوس '+(person(srcP)?.name||'')+' هتتخصم منين');const av=(amanah(F.isEdit?F.id:null)[srcP]||{})[amSrc]||0,need=amt*rateOf(wc(F.wallet))/(rateOf(wc(amSrc))||1);
     if(need>av+0.005)return e('فلوسه في '+(W(amSrc)?.name||'')+' '+fmtC(av,wc(amSrc))+' بس. لو دفعت أكتر من فلوسك، سجّل الزيادة «اشتريت لحد حاجة».')}
@@ -773,11 +855,14 @@ function doSave(again,quick){
   if(pend&&ty==='exp'&&t.cat===unkCat().id&&!t.sub)t.pend=true;
   if(!F.isEdit&&!F.dupWarned){const dd=dupOf(t);if(dd){F.dupWarned=true;const v=txView(dd);return e('⚠ فيه عملية زيها بالظبط متسجلة: '+v.name+' '+v.txt+' يوم '+dd.date+' من '+(W(dd.wallet)?.name||'')+'. لو دي عملية تانية فعلاً اضغط حفظ تاني.')}}
   saveTx(t);
-  if(F.recId){const r=S.settings.rec.find(x=>x.id===F.recId);if(r){r.last=t.date.slice(0,7);saveSettings()}}
+  if(F.recId){const r=S.settings.rec.find(x=>x.id===F.recId);if(r){r.last=t.date.slice(0,7);r.paidOn=t.date;saveSettings()}}
   if(F.recOn&&!F.isEdit){const tpl={type:t.type,amount:t.amount,fee:t.fee,cat:t.cat,sub:t.sub,det:t.det,wallet:t.wallet,to:t.to,note:t.note,pri:t.pri,am:t.am||null,amMode:t.amMode||null,toAmt:t.toAmt??null};S.settings.rec.push({id:uid(),tpl,day:+t.date.slice(8),mode:F.recMode==='ask'?'ask':'auto',last:t.date.slice(0,7)});saveSettings();toast('اتسجلت واتعملت متكررة ✓')}
   if(pmon!=null&&t.person&&NEWDEBT.has(t.dk)){const pp=person(t.person);if(pp&&(+pp.monthly||0)!==pmon){pp.monthly=pmon;saveSettings()}}
   if(t.wallet&&S.settings.lastWallet!==t.wallet&&ty!=='adj'){S.settings.lastWallet=t.wallet;saveSettings()}
-  toast(F.isEdit?'اتعدلت ✓':'اتسجلت ✓');
+  const bg=!F.isEdit&&t.date===today()&&['core','normal'].includes(bucket(t))?budget():null;
+  if(!bg)toast(F.isEdit?'اتعدلت ✓':'اتسجلت ✓');
+  else if(bg.now[bucket(t)]<0)toast('اتسجلت ✓ · عديت حد '+(bucket(t)==='core'?'الأساسي':'العادي')+' الشهر ده بـ '+fmt(Math.round(-bg.now[bucket(t)])),4500);
+  else toast('اتسجلت ✓ · '+(bg.over?'خلصت مصروف النهارده':'فاضلك النهارده '+fmt(bg.today)),3000);
   if(again){openAdd(null,ty==='adj'?'exp':ty,{wallet:t.wallet,date:t.date,dk:t.dk||'lend',person:t.person,jam:t.jam})}else closeSheet();
 }
 
@@ -821,6 +906,82 @@ function openRec(id){
     $('#rsv').onclick=()=>{const a=calc($('#ra').value),d=parseInt(toEn($('#rd').value));if(!(a>0))return $('#err').textContent='اكتب المبلغ';if(!(d>=1&&d<=31))return $('#err').textContent='اليوم لازم من 1 لـ 31';r.tpl.amount=a;r.day=d;r.mode=mode;saveSettings();toast('اتحفظ ✓');openRecList()};
     $('#rdl').onclick=()=>{const b=$('#rdl');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}S.settings.rec=S.settings.rec.filter(x=>x.id!==r.id);saveSettings();openRecList()};
   });
+}
+/* ---------- budget, dates, monthly report ---------- */
+function openBudget(){
+  const b=budget(),pl=S.settings.plan,P=b.P,L=S.tx.filter(t=>P.has(t)&&bucket(t)&&bucket(t)!=='work'),kv=(l,v,c)=>`<div class="kv"><span>${l}</span><b class="num ${c||''}">${fmt(v)}</b></div>`;
+  const part=(k,t)=>{const X=b.now.x,LL=L.filter(x=>bucket(x)===k);return`<div class="fl">${t}</div>`+kv('الميزانية',pl[k])+kv('صرفت',X[k],'neg')+(k==='core'&&b.sad>0.005?kv('محجوز للصدقة',b.sad):'')+(b.now.rc[k]>0?kv('محجوز لحاجات شهرية جاية',b.now.rc[k]):'')+kv('فاضل',b.now[k],b.now[k]<0?'neg':'pos')+(LL.length?`<details style="margin-top:6px"><summary class="note">اللي اتحسب هنا (${LL.length})</summary>${histList(LL)}</details>`:'')};
+  openSheet(`<div class="ph"><h3>مصروف الشهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="card" style="margin-top:0;background:var(--bg)"><div class="note">من ${dTxt(P.a.date)} لحد ${dTxt(P.end)}</div><div style="font-size:26px;font-weight:700" class="num ${b.left<0?'neg':''}">فاضل ${fmt(Math.floor(b.left))} ج.م</div><div class="note">على ${b.days} يوم = <span class="num">${fmt(Math.floor(Math.max(0,b.left)/b.days))}</span> في اليوم تقريبًا</div></div>
+  ${b.byCash?`<div class="warn" style="margin-top:10px">الميزانية لسه فيها <span class="num">${fmt(Math.floor(b.sum))}</span>، بس اللي معاك فعلًا فوق حدود الأمان وبعد أقساط الشهر أقل، فالرقم محسوب عليه.</div>`:''}
+  ${part('core','الأساسي')}${part('normal','العادي والترفيهي')}
+  <div class="note" style="margin-top:12px">مواصلات الشغل الشهرية وفلوس الناس مش محسوبين هنا. «مش فاكر» محسوب من العادي. الفلوس اللي مستنيها من حد مش محسوبة لحد ما توصل.</div>
+  <button class="go2" id="bset">غيّر الميزانية وحدود الأمان</button>`,()=>{$('#cls').onclick=closeSheet;$('#bset').onclick=openPlanSet;});
+}
+function openPlanSet(){
+  const pl=S.settings.plan||{},L=S.settings.wallets.filter(w=>!w.credit),f=(id,l,d,v,ph)=>`<div class="kv" style="align-items:center;gap:10px"><span>${l}<small class="note" style="display:block">${d}</small></span><input class="in num" style="max-width:130px" id="${id}" inputmode="decimal" value="${v??''}" placeholder="${ph}"></div>`;
+  openSheet(`<div class="ph"><h3>ميزانية الشهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  ${f('pd','يوم المرتب','الشهر بيبدأ منه، ولو سجلت الراتب بدري بيبدأ معاه',pl.day,'25')}
+  ${f('pc','الأساسي','أكل وصحة وفواتير ومواصلات غير الشغل',pl.core,'0')}
+  ${f('pn','العادي والترفيهي','اشتراكات وهدايا وخروجات ولبس',pl.normal,'0')}
+  ${f('ps','صدقة كل شهر','جوه الأساسي، وبتتحجز لحد ما تطلعها',pl.sadaqa||'','0')}
+  <div class="fl">حد الأمان <small>هنحذرك قبل ما المحفظة تنزل عنه</small></div>
+  ${L.map(w=>`<div class="kv" style="align-items:center;gap:10px"><span>${esc(w.name)}<small class="note" style="display:block">فيها <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span></small></span><input class="in num" style="max-width:130px" data-fl="${esc(w.id)}" inputmode="decimal" value="${+w.floor||''}" placeholder="مفيش"></div>`).join('')}
+  <div class="err" id="err"></div><button class="go" id="pok">حفظ</button>`,()=>{
+    $('#cls').onclick=closeSheet;
+    $('#pok').onclick=()=>{const v=id=>calc($(id).value||'0'),d=parseInt(toEn($('#pd').value||'25')),c=v('#pc'),n=v('#pn'),sd=v('#ps');
+      if(!(d>=1&&d<=28))return $('#err').textContent='يوم المرتب لازم من 1 لـ 28';if(!(c>=0&&n>=0&&sd>=0)||!(c+n>0))return $('#err').textContent='اكتب الأساسي والعادي';if(sd>c)return $('#err').textContent='الصدقة جوه الأساسي، فلازم تكون أقل منه';
+      const F2=[...document.querySelectorAll('[data-fl]')].map(i=>[i.dataset.fl,calc(i.value||'0')]);if(F2.some(([,x])=>!(x>=0)))return $('#err').textContent='فيه حد أمان مش مظبوط';
+      F2.forEach(([id,x])=>{W(id).floor=x});S.settings.plan={...pl,day:d,core:c,normal:n,sadaqa:sd};saveSettings();closeSheet();toast('اتحفظت ✓')}});
+}
+function openDue(){
+  backTo=null;const t0=today(),lim=addDays(t0,60),L=dueList().filter(d=>d.date<=lim),st=S.settings,ds2=new Set(L.filter(d=>d.dir==='in').map(d=>d.person));
+  const no=st.people.filter(p=>personNet(p)>0.005&&!ds2.has(p.id)),when=d=>{const k=dayDiff(t0,d);return k<0?'<span class="neg">فات ميعاده</span>':k===0?'النهارده':k===1?'بكرة':'بعد '+k+' يوم'};
+  const row=(d,i)=>`<button class="li" data-du="${i}"><span class="av" style="background:${d.dir==='in'?'#17a957':d.kind==='card'?'#13a08a':d.kind==='sadaqa'?'#0f8ad6':'#7a4fc2'}"><span style="display:grid;line-height:1.1;text-align:center;font-size:13px"><b class="num">${+d.date.slice(8)}</b><small style="font-size:9px">${MONTHS[+d.date.slice(5,7)-1]}</small></span></span><span class="txm"><b>${esc(d.name)}</b><small style="white-space:normal">${when(d.date)}${d.kind==='sadaqa'&&d.date===period().end?' · آخر يوم، الأحسن بدري':''}${d.approx?' · تقريبي، راجع كشف الحساب':''}${d.auto?' · بتتسجل لوحدها':''}</small></span><span class="amt ${d.dir==='in'?'pos':''}"><span class="num">${d.approx?'≈ '+fmt(Math.round(d.amount)):fmt(d.amount)}</span></span></button>`;
+  const sum=k=>L.filter(d=>d.dir===k).reduce((s,d)=>s+d.amount,0),part=k=>L.map((d,i)=>d.dir===k?row(d,i):'').join('')||'<div class="note">مفيش</div>',n=NAT?natStatus():null;
+  openSheet(`<div class="ph"><h3>اللي جاي عليك</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="note">الشهرين الجايين.</div>
+  <div class="fl">عليك <small class="num">${fmt(Math.round(sum('out')))}</small></div>${part('out')}
+  <button class="go2" id="dadd">+ حاجة بتتدفع كل شهر</button>
+  <div class="fl">المفروض يجيلك <small class="num">${fmt(Math.round(sum('in')))}</small></div><div class="note">مش مضمونة، فمش محسوبة في «تقدر تصرف».</div>${part('in')}
+  ${no.length?`<div class="fl">من غير ميعاد قريب <small>اضغط على الاسم واكتب الميعاد</small></div>${no.map(p=>`<button class="li" data-np="${esc(p.id)}"><span class="av" style="background:#546e7a">${esc(ini(p.name))}</span><span class="txm"><b>${esc(p.name)}</b><small>${p.due?'ميعاده '+dTxt(p.due):'مفيش ميعاد'}</small></span><span class="amt pos"><span class="num">${fmt(personNet(p))}</span></span></button>`).join('')}`:''}
+  ${n?`<label class="sw" style="margin-top:12px"><span>فكّرني قبل كل ميعاد بيوم<small>إشعار الساعة 10 الصبح، وتقرير الشهر يوم المرتب</small></span><input type="checkbox" id="drm" ${st.noDueRemind?'':'checked'}></label>${!st.noDueRemind&&!n.notify?'<div class="warn" style="margin-top:10px">الإشعارات مقفولة للتطبيق، فالتذكير مش هيظهر.</div><button class="go2" id="rmset">اسمح بالإشعارات</button>':''}`:''}`,()=>{
+    $('#cls').onclick=closeSheet;$('#dadd').onclick=openRecNew;if($('#rmset'))$('#rmset').onclick=()=>NAT.askNotify();
+    if($('#drm'))$('#drm').onchange=e=>{st.noDueRemind=!e.target.checked;saveSettings();sendDues();if(e.target.checked)NAT.askNotify();openDue()};
+    const back=f=>()=>{backTo=openDue;f()};
+    document.querySelectorAll('[data-du]').forEach(b=>b.onclick=back(()=>{const d=L[+b.dataset.du];d.person?openPerson(d.person):d.jam?openJam(d.jam):d.wallet?openWallet(d.wallet):d.rec?openRec(d.rec):openPlanSet()}));
+    document.querySelectorAll('#panel [data-np]').forEach(b=>b.onclick=back(()=>openPerson(b.dataset.np)))});
+}
+function openRecNew(){
+  const st=S.settings;let cat=null,wal=st.lastWallet&&W(st.lastWallet)?st.lastWallet:st.wallets[0]?.id;const ch=(L,k,on)=>`<div class="chips">${L.map(c=>`<button class="chip ${c.id===on?'on':''}" data-${k}="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`;
+  openSheet(`<div class="ph"><h3>حاجة بتتدفع كل شهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="fl">اسمها</div><input class="in" id="nn" placeholder="مثلاً: اشتراك النت">
+  <div class="row2"><div><div class="fl">المبلغ</div><input class="in num" id="na" inputmode="decimal"></div><div><div class="fl">يوم كام في الشهر</div><input class="in num" id="nd" inputmode="numeric"></div></div>
+  <div class="fl">القسم</div>${ch(st.exp,'nc',null)}<div class="fl">بتدفعها من</div>${ch(st.wallets.filter(w=>!w.invest),'nw',wal)}
+  <div class="note" style="margin-top:10px">هنفكّرك بيها بس. لما ييجي ميعادها اضغط «سجّلها» من الرئيسية.</div>
+  <div class="err" id="err"></div><button class="go" id="nok">حفظ</button><button class="go2" id="back">رجوع</button>`,()=>{
+    $('#cls').onclick=closeSheet;$('#back').onclick=openDue;
+    const pick=(k,f)=>document.querySelectorAll(`[data-${k}]`).forEach(b=>b.onclick=()=>{f(b.dataset[k]);document.querySelectorAll(`[data-${k}]`).forEach(x=>x.classList.toggle('on',x===b))});pick('nc',v=>cat=v);pick('nw',v=>wal=v);
+    $('#nok').onclick=()=>{const n=$('#nn').value.trim(),a=calc($('#na').value),d=parseInt(toEn($('#nd').value)),e=m=>{$('#err').textContent=m};if(!n)return e('اكتب اسمها');if(!(a>0))return e('اكتب المبلغ');if(!(d>=1&&d<=31))return e('اليوم لازم من 1 لـ 31');if(!cat)return e('اختار القسم');
+      const cm=today().slice(0,7),past=pad(Math.min(d,dim(cm)))<=today().slice(8);
+      st.rec.push({id:uid(),tpl:{type:'exp',amount:a,fee:0,cat,sub:'',det:'',wallet:wal,to:null,note:n,pri:'',am:null,amMode:null,toAmt:null},day:d,mode:'ask',last:past?cm:shiftMonth(cm,-1)});saveSettings();toast('اتحفظت ✓');openDue()}});
+}
+function openReport(off){
+  const open=off===0,r=monthReport(off),q=monthReport(off-1,open?dayDiff(r.P.a.date,today()):null),pl=S.settings.plan,x=r.x,first=S.tx.reduce((m,t)=>!m||t.date<m?t.date:m,''),part=q.any&&first>q.P.a.date,sal=Object.keys(r.inc).some(k=>/راتب|مرتب/.test(k));
+  if(!open&&S.settings.lastReport!==r.P.a.ym&&off===-1){S.settings.lastReport=r.P.a.ym;saveSettings()}
+  const prv=open?'نفس الأيام من الشهر اللي قبله':'الشهر اللي قبله';
+  const df=(a,b)=>{if(!q.any)return'';const d=Math.round(a-b);return Math.abs(d)<1?'<small class="note">زي '+prv+'</small>':`<small class="${d>0?'neg':'pos'}">${d>0?'أكتر':'أقل'} بـ <span class="num">${fmt(Math.abs(d))}</span> من ${prv}</small>`};
+  const lim=(l,v,t,pv)=>`<div class="prog"><div class="pt"><span>${l}</span><span class="${v>t?'neg':''}"><span class="num">${fmt(Math.round(v))}</span> من <span class="num">${fmt(t)}</span></span></div><div class="track"><i style="width:${Math.min(100,v/(t||1)*100)}%;background:${v>t?'var(--red)':'var(--g)'}"></i></div>${v>t?`<div class="note neg">عديت الحد بـ <span class="num">${fmt(Math.round(v-t))}</span></div>`:''}${df(v,pv)}</div>`;
+  const over=Math.max(0,x.core-pl.core)+Math.max(0,x.normal-pl.normal),kv=(l,v,c)=>`<div class="kv"><span>${l}</span><b class="num ${c||''}">${fmt(Math.round(v))}</b></div>`;
+  openSheet(`<div class="ph"><h3>تقرير الشهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="bar" style="margin-top:0"><button class="mbtn" id="rp" aria-label="اللي قبله">›</button><div class="mname" style="font-size:15px">${dTxt(r.P.a.date)} - ${dTxt(r.P.end)}</div><button class="mbtn" id="rn" aria-label="اللي بعده" ${open?'disabled style="opacity:.3"':''}>‹</button></div>
+  ${!r.any?'<div class="empty"><b>مفيش عمليات في الشهر ده</b></div>':`
+  <div class="card" style="background:var(--bg)"><b class="${over>0?'neg':'pos'}">${open?'الشهر لسه ماخلصش. ':''}${over>0?'عديت الميزانية بـ '+fmt(Math.round(over)):'جوه الميزانية ✓'}</b><div class="note">صرفت <span class="num">${fmt(Math.round(r.out))}</span>${sal?' من دخل <span class="num">'+fmt(Math.round(r.income))+'</span>':' (الراتب مش متسجل في الشهر ده)'}</div>${df(r.out,q.out)}</div>
+  ${lim('الأساسي',x.core,pl.core,q.x.core)}${lim('العادي والترفيهي',x.normal,pl.normal,q.x.normal)}
+  <div class="fl">أكتر 3 حاجات صرفت عليهم</div>${r.items.slice(0,3).map((i,n)=>{const pv=q.items.find(z=>z.k===i.k)?.v||0;return`<div class="li"><span class="av" style="background:${esc(i.color)}">${n+1}</span><span class="txm"><b>${esc(i.k)}</b>${df(i.v,pv)}</span><span class="amt"><span class="num">${fmt(Math.round(i.v))}</span></span></div>`}).join('')||'<div class="note">مفيش</div>'}
+  <div class="fl">باقي الصورة</div>${Object.entries(r.inc).map(([k,v])=>kv('دخل: '+esc(k),v,'pos')).join('')}${x.work?kv('مواصلات الشغل',x.work):''}${r.paid?kv('أقساط وديون سددتها',r.paid):''}${x.unk?kv('مش فاكر راحت فين',x.unk,'neg'):''}${x.sadaqa?kv('صدقة',x.sadaqa):''}${sal?kv('الباقي من الدخل',r.income-r.out-r.paid,r.income-r.out-r.paid<0?'neg':'pos'):''}
+  ${part||(first>r.P.a.date)?`<div class="note" style="margin-top:10px">البيانات بتبدأ من ${dTxt(first)}، فالمقارنة مش كاملة.</div>`:''}`}`,()=>{
+    $('#cls').onclick=closeSheet;$('#rp').onclick=()=>openReport(off-1);if(!open)$('#rn').onclick=()=>openReport(off+1)});
 }
 function openClose(){
   const st=S.settings,t=today(),L=st.wallets.filter(w=>!w.invest&&(w.include||w.credit)),cash=L.filter(isCashW),rest=L.filter(w=>!isCashW(w));
@@ -957,13 +1118,14 @@ function openWallet(id,preset){
   <label class="sw"><span>تدخل في الإجمالي<small>زي العين في البرنامج</small></span><input type="checkbox" id="wi" ${w.include?'checked':''}></label>
   <label class="sw"><span>دي كريديت كارد<small>اكتب الرصيد المتاح كرصيد، والحد تحت، وهنقولك عليك كام للبنك</small></span><input type="checkbox" id="wcr" ${w.credit?'checked':''}></label>
   <div class="fl">الحد الائتماني <small>للكريديت بس</small></div><input class="in num" id="wl" inputmode="decimal" value="${+w.limit||''}" placeholder="مثلاً 20000">
+  ${w.credit?`<div class="fl">آخر يوم للسداد في الشهر <small>من كشف الحساب</small></div><input class="in num" id="wdd" inputmode="numeric" value="${cardDay(w)||''}" placeholder="مثلاً 15">`:`<div class="fl">حد الأمان <small>هنحذرك قبل ما تنزل عنه</small></div><input class="in num" id="wfl" inputmode="decimal" value="${+w.floor||''}" placeholder="مفيش">`}
   <div class="fl">اللون</div><div class="colors">${COLORS.map(c=>`<button data-c="${c}" class="${w.color===c?'on':''}" style="background:${c}" aria-label="لون"></button>`).join('')}</div>
   <div class="err" id="err"></div><button class="go" id="ws">حفظ</button>${isNew?'':'<button class="del" id="wd">مسح المحفظة</button>'}`,()=>{
     $('#cls').onclick=closeSheet;
     document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{w.color=b.dataset.c;document.querySelectorAll('[data-c]').forEach(x=>x.classList.toggle('on',x===b))});
     document.querySelectorAll('[data-wcur]').forEach(b=>b.onclick=()=>{if(!isNew&&S.tx.some(t=>t.wallet===w.id||t.to===w.id)&&b.dataset.wcur!==(w.cur||'EGP')){$('#err').textContent='مينفعش تغيّر عملة محفظة عليها معاملات. اعمل محفظة جديدة.';return}cur=b.dataset.wcur;document.querySelectorAll('[data-wcur]').forEach(x=>x.classList.toggle('on',x===b))});
     $('#ws').onclick=()=>{const n=$('#wn').value.trim(),o=calc($('#wo').value||'0');if(!n)return $('#err').textContent='اكتب اسم المحفظة';if(isNaN(o))return $('#err').textContent='الرصيد الافتتاحي مش مظبوط';
-      const lim=calc($('#wl').value||'0');w.name=n;w.opening=o;w.include=$('#wi').checked;w.credit=$('#wcr').checked;w.limit=isNaN(lim)?0:Math.abs(lim);w.cur=cur;w.invest=$('#winv').checked;const L=S.settings.wallets,i=L.findIndex(x=>x.id===w.id);if(i>=0)L[i]=w;else L.push(w);saveSettings();closeSheet();toast('اتحفظت ✓')};
+      const lim=calc($('#wl').value||'0');w.name=n;w.opening=o;w.include=$('#wi').checked;w.credit=$('#wcr').checked;w.limit=isNaN(lim)?0:Math.abs(lim);w.cur=cur;w.invest=$('#winv').checked;if($('#wfl')){const fl=calc($('#wfl').value||'0');if(!(fl>=0))return $('#err').textContent='حد الأمان مش مظبوط';w.floor=fl}if($('#wdd')){const dd=parseInt(toEn($('#wdd').value||'0'))||0;if(dd<0||dd>31)return $('#err').textContent='يوم السداد لازم من 1 لـ 31';w.dueDay=dd}const L=S.settings.wallets,i=L.findIndex(x=>x.id===w.id);if(i>=0)L[i]=w;else L.push(w);saveSettings();closeSheet();toast('اتحفظت ✓')};
     if($('#fix'))$('#fix').onclick=()=>{const r=calc($('#real').value);if(isNaN(r))return $('#err').textContent='اكتب الرصيد الحقيقي';const d=Math.round((r-bal(w.id))*100)/100;if(!d){toast('الرصيد مظبوط أصلاً ✓');return}
       saveTx(diffTx(w,d,w.invest?'تحديث قيمة الاستثمار':'فرق ظبط الرصيد',true));closeSheet();toast(d<0&&!w.invest?'اتسجل '+fmt(-d)+' مصروف «مش فاكر»':'اتظبط بفرق '+fmt(d))};
     if($('#showtx'))$('#showtx').onclick=()=>{U.wal=w.id;U.tab='home';closeSheet()};
@@ -1089,6 +1251,7 @@ function openPerson(id){
   <input class="in num" id="po" inputmode="decimal" style="margin-top:8px" value="${Math.abs(+p.opening||0)||''}" placeholder="0">
   <div class="note">مثلاً لو اشتريت حاجة بالتقسيط بـ 12000: اختار «عليا له» واكتب 12000.</div>
   <div class="fl">القسط الشهري <small>اختياري. لو الأقساط ليها مواعيد مختلفة استخدم «جدول الأقساط» فوق</small></div><input class="in num" id="pm" inputmode="decimal" value="${+p.monthly||''}" placeholder="مثلاً 1000">
+  <div class="row2"><div><div class="fl">يوم القسط</div><input class="in num" id="pdy" inputmode="numeric" value="${+p.day||(+p.monthly&&!isNew?payDay(p):'')}" placeholder="مثلاً 3"></div><div><div class="fl">أو ميعاد مرة واحدة</div><input class="in num" type="date" id="pdu" value="${esc(p.due||'')}"></div></div>
   ${S.settings.wallets.some(w=>w.credit)?`<label class="sw"><span>اللي عليه ده على الكريدت كارد بتاعتي<small>هو بيدفع لك وإنت بتسدد للبنك، فمش بيتحسب من فلوسك</small></span><input type="checkbox" id="poc" ${onCardP(p)?'checked':''}></label>`:''}
   <div class="err" id="err"></div><button class="go" id="psv">حفظ</button>${isNew?'':'<button class="del" id="pdl">مسح</button>'}<button class="go2" id="back">رجوع</button>`,()=>{
     let sg=(+p.opening||0)<0?-1:1;
@@ -1099,7 +1262,7 @@ function openPerson(id){
     document.querySelectorAll('[data-amq]').forEach(b=>b.onclick=()=>{const ty=b.dataset.amq,o={person:p.id};if(ty==='aout'){const e=Object.entries(amanah()[p.id]||{}).sort((a,c)=>c[1]-a[1])[0];if(e&&e[1]>0)o.wallet=e[0]}openAdd(null,ty,o)});
     document.querySelectorAll('[data-qa]').forEach(b=>b.onclick=()=>{const k=b.dataset.qa;openAdd(null,DK[k][0],{dk:k,person:p.id,amountTxt:+p.monthly&&(k==='repay'||k==='back')?String(p.monthly):''})});
     $('#psv').onclick=()=>{const n=$('#pn').value.trim();if(!n)return $('#err').textContent='اكتب الاسم';const o=calc($('#po').value||'0'),m=calc($('#pm').value||'0');if(isNaN(o)||isNaN(m))return $('#err').textContent='الأرقام مش مظبوطة';
-      p.name=n;p.opening=sg*Math.abs(o);p.monthly=Math.abs(m)||0;if($('#poc')&&$('#poc').checked!==onCardP(p))p.onCard=$('#poc').checked;const L=S.settings.people,i=L.findIndex(z=>z.id===p.id);if(i>=0)L[i]=p;else L.push(p);saveSettings();(backTo||openDebts)();toast('اتحفظ ✓')};
+      p.name=n;p.opening=sg*Math.abs(o);p.monthly=Math.abs(m)||0;const dy=parseInt(toEn($('#pdy').value||'0'))||0;if(dy<0||dy>31)return $('#err').textContent='يوم القسط لازم من 1 لـ 31';p.day=dy;p.due=$('#pdu').value||'';if($('#poc')&&$('#poc').checked!==onCardP(p))p.onCard=$('#poc').checked;const L=S.settings.people,i=L.findIndex(z=>z.id===p.id);if(i>=0)L[i]=p;else L.push(p);saveSettings();(backTo||openDebts)();toast('اتحفظ ✓')};
     if($('#pdl'))$('#pdl').onclick=()=>{if(S.tx.some(t=>t.person===p.id||t.amFor===p.id||t.am===p.id))return $('#err').textContent='عليه معاملات، مينفعش يتمسح.';const b=$('#pdl');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}
       S.settings.people=S.settings.people.filter(z=>z.id!==p.id);saveSettings();openDebts()};
   });

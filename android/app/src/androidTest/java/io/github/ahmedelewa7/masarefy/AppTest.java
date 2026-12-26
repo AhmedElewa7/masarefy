@@ -287,6 +287,40 @@ public class AppTest {
         shot("8-close-day");
     }
 
+    /** A payment due tomorrow: the page hands it over, the morning notification says it once, and opens the list. */
+    @Test public void dueDateIsNotifiedOnceTheDayBefore() throws Exception {
+        ui.executeShellCommand("pm grant " + app.getPackageName() + " android.permission.POST_NOTIFICATIONS");
+        NotificationManager nm = app.getSystemService(NotificationManager.class);
+        nm.cancelAll();
+        String tomorrow = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(System.currentTimeMillis() + 86_400_000L));
+        Files.write(data.toPath(), BACKUP.replace("\"v\":3", "\"v\":3,\"plan\":{\"day\":25,\"core\":4000,\"normal\":1500,\"sadaqa\":0}")
+                .replace("\"people\":[]", "\"people\":[{\"id\":\"p1\",\"name\":\"شخص تجربة\",\"opening\":-600,\"due\":\"" + tomorrow + "\"}]")
+                .getBytes(StandardCharsets.UTF_8));
+        open(new Intent(Intent.ACTION_MAIN));
+        waitJs("!!document.querySelector('#bgo')&&document.querySelector('#dgo').innerText.includes('شخص تجربة')");
+        shot("15-budget");
+        assertTrue(Store.prefs(app).getString("dues", "").contains("شخص تجربة 600"));
+        assertTrue(ui.executeShellCommand("dumpsys alarm").contains("masarefy.REMIND_DUES"));
+
+        Intent fire = new Intent(app, Reminder.class).setAction(Reminder.FIRE_DUES);
+        app.sendBroadcast(fire);
+        for (int n = 0; n < 20 && nm.getActiveNotifications().length == 0; n++) Thread.sleep(250);
+        assertEquals(1, nm.getActiveNotifications().length);
+        ui.pressHome();
+        ui.openNotification();
+        UiObject2 note = ui.wait(Until.findObject(By.textContains("شخص تجربة")), 10000);
+        assertNotNull(note);
+        shot("16-due-notification");
+        note.click();
+        waitJs("!!document.querySelector('#drm')&&document.querySelector('#panel').innerText.includes('شخص تجربة')");
+        shot("17-due");
+
+        nm.cancelAll();
+        app.sendBroadcast(fire);
+        Thread.sleep(2000);
+        assertEquals("said once a day", 0, nm.getActiveNotifications().length);
+    }
+
     private int lockVisibility() {
         int[] v = new int[1];
         ins.runOnMainSync(() -> v[0] = activity.lock.getVisibility());

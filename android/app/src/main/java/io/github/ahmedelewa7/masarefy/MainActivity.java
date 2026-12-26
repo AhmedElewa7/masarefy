@@ -59,6 +59,8 @@ public class MainActivity extends Activity {
     private static final String SHARED = "io.github.ahmedelewa7.masarefy.SHARED";
     static final String ADD = "io.github.ahmedelewa7.masarefy.ADD";
     static final String CLOSE_DAY = "io.github.ahmedelewa7.masarefy.CLOSE_DAY";
+    static final String DUE = "io.github.ahmedelewa7.masarefy.DUE";
+    static final String REPORT = "io.github.ahmedelewa7.masarefy.REPORT";
     private static final int PICK = 1, BACKUP = 2, UNLOCK = 3, SET_LOCK = 4, NOTIFY = 5;
     /** Coming back within a minute doesn't ask to unlock again. */
     static long grace = 60_000;
@@ -306,6 +308,8 @@ public class MainActivity extends Activity {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         if (ADD.equals(i.getAction())) pendingOpen = "add";
         if (CLOSE_DAY.equals(i.getAction())) pendingOpen = "close";
+        if (DUE.equals(i.getAction())) pendingOpen = "due";
+        if (REPORT.equals(i.getAction())) pendingOpen = "report";
         if (!Intent.ACTION_SEND.equals(i.getAction())) return;
         Uri uri = i.getParcelableExtra(Intent.EXTRA_STREAM);
         if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
@@ -415,11 +419,27 @@ public class MainActivity extends Activity {
         /** "HH:mm", or "" for no reminder. */
         @JavascriptInterface public void setReminder(String time) {
             Store.prefs(MainActivity.this).edit().putString("reminder", time).apply();
+            runOnUiThread(() -> Reminder.schedule(MainActivity.this));
+            if (!time.isEmpty()) askNotify();
+        }
+
+        /** What to notify about on which day: [{d: "yyyy-MM-dd", t: title, x: text, o: "due" or "report"}]. */
+        @JavascriptInterface public void setDues(String json) {
+            Store.prefs(MainActivity.this).edit().putString("dues", json).apply();
+            Reminder.schedule(MainActivity.this);
+        }
+
+        /** Asks for permission to notify; after a second refusal Android only allows it from its own settings page. */
+        @JavascriptInterface public void askNotify() {
             runOnUiThread(() -> {
-                Reminder.schedule(MainActivity.this);
-                if (!time.isEmpty() && Build.VERSION.SDK_INT >= 33
-                        && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                if (getSystemService(NotificationManager.class).areNotificationsEnabled()) return;
+                SharedPreferences p = Store.prefs(MainActivity.this);
+                boolean first = !p.getBoolean("askedNotify", false);
+                if (Build.VERSION.SDK_INT >= 33 && (first || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+                    p.edit().putBoolean("askedNotify", true).apply();
                     requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
+                } else {
+                    openNotificationSettings();
                 }
             });
         }
@@ -445,7 +465,7 @@ public class MainActivity extends Activity {
                     new ComponentName(MainActivity.this, QuickWidget.class), null, null));
         }
 
-        /** "add", "close" or null: what the notification, widget or shortcut asked for. */
+        /** "add", "close", "due", "report" or null: what the notification, widget or shortcut asked for. */
         @JavascriptInterface public String takeOpen() {
             String s = pendingOpen;
             pendingOpen = null;

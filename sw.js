@@ -1,4 +1,4 @@
-const C='masarefy-v15';
+const C='masarefy-v16';
 const CORE=['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png','./icon-maskable.png'];
 // install: always pull fresh copies (bypass the browser's HTTP cache)
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(CORE.map(u=>new Request(u,{cache:'reload'})))));self.skipWaiting()});

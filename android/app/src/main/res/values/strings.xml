@@ -4,6 +4,7 @@
     <string name="not_backup">الملف ده مش نسخة احتياطية سليمة</string>
     <string name="cant_open">ماقدرتش أفتح الملف</string>
     <string name="close_day">قفلة اليوم</string>
+    <string name="dues">المواعيد وتقرير الشهر</string>
     <string name="widget_add">+ سجّل عملية</string>
     <string name="remind_none">ماسجلتش حاجة النهارده. دقيقتين وتقفل اليوم.</string>
     <string name="remind_some">سجّلت %1$d عملية النهارده. راجع اللي ناقص وعدّ الكاش.</string>
