@@ -223,7 +223,9 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-21b';
+const APP_VER='2026-12-26';
+// set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
+const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
 const U={tab:'home',month:today().slice(0,7),q:'',wal:null,pend:false,period:'month'};
 const FEE_CAT_NAME='رسوم وعمولات';
@@ -248,8 +250,8 @@ const dkOf=t=>t.dk&&DK[t.dk]?t.dk:(t.type==='dr'?'borrow':'repay');
 
 /* ---------- storage ---------- */
 let setRef=null,txCol=null,writing=Promise.resolve(),pendingSettings=null;
-function lsGet(){try{return JSON.parse(localStorage.getItem('masarefy')||'null')}catch(e){return null}}
-function lsSet(){try{localStorage.setItem('masarefy',JSON.stringify({settings:S.settings,tx:S.tx}))}catch(e){}}
+function lsGet(){if(NAT){const r=NAT.load();return r?JSON.parse(r):null}try{return JSON.parse(localStorage.getItem('masarefy')||'null')}catch(e){return null}}
+function lsSet(){if(NAT){if(!NAT.save(JSON.stringify({settings:S.settings,tx:S.tx})))toast('ماقدرتش أحفظ، اتأكد إن في مساحة على الموبايل');if(S.tx.length&&$('#imp0'))$('#banner').innerHTML='';return}try{localStorage.setItem('masarefy',JSON.stringify({settings:S.settings,tx:S.tx}))}catch(e){}}
 function saveSettings(){
   if(S.mode!=='db'){lsSet();return}
   pendingSettings=JSON.parse(JSON.stringify(S.settings));
@@ -274,7 +276,27 @@ async function boot(){
   $('#sync').textContent='محفوظ على الموبايل';
   try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
   render();
+  if(NAT)bootNative(!S.tx.length);
   setTimeout(autoPrices,1500);
+}
+
+/* ---------- Android app ---------- */
+let shared=null;
+function bootNative(fresh){
+  window.masarefyBack=()=>{if($('#sheet').classList.contains('open')){closeSheet();return true}if(U.tab!=='home'){U.tab='home';window.scrollTo(0,0);render();return true}return false};
+  window.masarefyShared=()=>{const f=shared;shared=null;f&&f(true)};
+  window.masarefyImport=()=>{const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
+  if(!CSS.supports('color','light-dark(#fff,#000)'))$('#banner').innerHTML='<div class="warn">الألوان ممكن تظهر غلط. حدّث «Android System WebView» من Google Play وافتح التطبيق تاني.</div>';
+  else if(fresh){$('#banner').innerHTML='<div class="card" style="margin-top:0"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
+  masarefyImport();
+}
+function confirmRestore(d){
+  const last=d.tx.reduce((m,t)=>t&&t.date>m?t.date:m,'');
+  openSheet(`<div class="ph"><h3>استرجاع نسخة احتياطية</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="card" style="margin-top:0;background:var(--bg)">النسخة فيها <b class="num">${d.tx.length}</b> عملية، آخرهم يوم <b class="num">${esc(last||'-')}</b>.</div>
+  <div class="note">هتتحط مكان اللي في التطبيق دلوقتي (<span class="num">${S.tx.length}</span> عملية).</div>
+  <button class="go" id="rsok">استرجع النسخة</button><button class="go2" id="rsno">إلغاء</button>`,()=>{
+    $('#cls').onclick=$('#rsno').onclick=closeSheet;$('#rsok').onclick=()=>{restore(d);closeSheet()}});
 }
 
 /* ---------- money logic ---------- */
@@ -516,7 +538,7 @@ function renderMore(){
   <section class="card"><h2>نسخة احتياطية</h2><div class="note">نزّل كل معاملاتك ملف تفتحه بإكسيل، أو احفظ نسخة كاملة ترجعها بعدين. «استرجاع» بيحط النسخة مكان البيانات اللي على الموبايل.</div>
    <button class="go2" id="csv">تنزيل المعاملات (Excel / CSV)</button><button class="go2" id="bak">نسخة احتياطية (ابعتها لـ Drive أو واتساب)</button>
    <label class="go2" style="display:grid;place-items:center" for="imp">استرجاع نسخة احتياطية</label><input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden></section>
-  <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
+  <section class="card"><h2>عن الحفظ</h2><div class="note">إصدار التطبيق: <span class="num">${NAT?NAT.version()+' · ':''}${APP_VER}</span></div><div class="note">بياناتك محفوظة على الموبايل ده بس، ومحدش غيرك يقدر يشوفها. اعمل نسخة احتياطية كل أسبوع وابعتها لنفسك على Drive أو واتساب، عشان لو الموبايل ضاع أو اتمسح ترجّعها. آخر نسخة: <span class="num">${esc(S.settings.lastBackup||'لسه')}</span></div><div class="note" style="margin-top:6px">عدد المعاملات: <span class="num">${S.tx.length}</span></div></section>`;
   $('#m-exp').onclick=()=>openCats('exp');$('#m-inc').onclick=()=>openCats('inc');$('#m-ppl').onclick=openDebts;$('#m-rec').onclick=openRecList;$('#m-rev').onclick=openReview;$('#m-close').onclick=openClose;$('#m-rates').onclick=openRates;
   $('#csv').onclick=exportCSV;$('#bak').onclick=exportJSON;$('#imp').onchange=importJSON;
 }
@@ -1021,6 +1043,7 @@ function openJam(id,fromAdd){
 }
 /* ---------- export / import ---------- */
 async function download(filename,data){
+  if(NAT){const csv=filename.endsWith('.csv');return new Promise(ok=>{shared=ok;if(!NAT.share(csv?filename:filename.replace(/\.json$/,'.txt'),csv?'text/csv':'text/plain','نسخة مصاريفي',data)){shared=null;toast('التنزيل ماشتغلش');ok(false)}})}
   try{const type=filename.endsWith('.csv')?'text/csv;charset=utf-8':'application/json';const blob=new Blob([data],{type});
     try{const sn=filename.endsWith('.json')?filename.replace(/\.json$/,'.txt'):filename,st=filename.endsWith('.json')?'text/plain':type,f=new File([data],sn,{type:st});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'نسخة مصاريفي'});return true}}catch(e){if(e&&e.name==='AbortError')return false}
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);return true}
@@ -1034,12 +1057,13 @@ function exportCSV(){
   download('masarefy-'+today()+'.csv',csv);
 }
 async function exportJSON(){const ok=await download('masarefy-backup-'+today()+'.json',JSON.stringify({app:'masarefy',settings:S.settings,tx:S.tx},null,1));if(ok){S.settings.lastBackup=today();saveSettings();render();toast('اتعملت نسخة احتياطية ✓')}}
+function parseBackup(text){let d;try{d=JSON.parse(text)}catch(x){return null}
+  return d&&d.settings&&Array.isArray(d.tx)&&Array.isArray(d.settings.wallets)?d:null}
+function restore(d){S.settings=d.settings;S.tx=d.tx.filter(t=>t&&t.id&&t.type);
+  lsSet();toast('اترجعت '+S.tx.length+' عملية ✓');U.tab='home';render()}
 function importJSON(e){
   const f=e.target.files[0];if(!f)return;const rd=new FileReader();
-  rd.onload=()=>{let d;try{d=JSON.parse(rd.result)}catch(x){toast('الملف ده مش نسخة احتياطية سليمة');return}
-    if(!d||!d.settings||!Array.isArray(d.tx)||!Array.isArray(d.settings.wallets)){toast('الملف ده مش نسخة احتياطية سليمة');return}
-    const ids=new Set(d.tx.map(t=>t&&t.id));S.settings=d.settings;S.tx=[...d.tx.filter(t=>t&&t.id&&t.type),...S.tx.filter(t=>!ids.has(t.id)&&false)];
-    lsSet();e.target.value='';toast('اترجعت '+S.tx.length+' عملية ✓');U.tab='home';render()};
+  rd.onload=()=>{const d=parseBackup(rd.result);if(!d){toast('الملف ده مش نسخة احتياطية سليمة');return}e.target.value='';restore(d)};
   rd.readAsText(f);
 }
 
@@ -1050,7 +1074,7 @@ $('#panel').addEventListener('click',e=>{const b=e.target.closest('[data-tx]');i
 $('#view').addEventListener('click',e=>{const pq=e.target.closest('[data-payp],[data-getp]');if(pq){const pp=person(pq.dataset.payp||pq.dataset.getp);if(pp){const amt=String(Math.round(remAmt(pp)*100)/100);if(pq.dataset.payp)openAdd(null,'dp',{dk:'repay',person:pp.id,amountTxt:amt});else openAdd(null,'dr',{dk:'back',person:pp.id,amountTxt:amt})}return}
   const pj=e.target.closest('[data-payjam],[data-getjam]');if(pj){const j=jamOf(pj.dataset.payjam||pj.dataset.getjam);if(j){if(pj.dataset.payjam)openAdd(null,'jp',{jam:j.id,amountTxt:String(j.monthly)});else openAdd(null,'jr',{jam:j.id,amountTxt:String(j.monthly*j.months)})}return}const b=e.target.closest('[data-tx]');if(b){const t=S.tx.find(x=>x.id===b.dataset.tx);if(t)openAdd(t)}});
 boot();
-if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
+if(!NAT&&'serviceWorker' in navigator&&location.protocol.startsWith('http')){
   const hadSW=!!navigator.serviceWorker.controller;let reloaded=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{if(hadSW&&!reloaded){reloaded=true;location.reload()}});
   window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{

@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">مصاريفي</string>
+    <string name="restore_label">استرجاع في مصاريفي</string>
+    <string name="not_backup">الملف ده مش نسخة احتياطية سليمة</string>
+    <string name="cant_open">ماقدرتش أفتح الملف</string>
+</resources>
