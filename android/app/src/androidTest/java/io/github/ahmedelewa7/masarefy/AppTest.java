@@ -85,7 +85,7 @@ public class AppTest {
     @Test public void firstRunThenSharedBackupIsRestoredAndKept() throws Exception {
         open(new Intent());
         shot("1-first-run");
-        assertEquals("true", js("document.fonts.check('16px \"IBM Plex Sans Arabic\"')&&[...document.fonts].some(f=>f.status==='loaded')"));
+        assertEquals("true", js("[...document.fonts].filter(f=>f.status==='loaded').length>=4"));
 
         // share into the running app: it asks first
         app.startActivity(shareBackup().setClass(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

@@ -287,7 +287,7 @@ function bootNative(fresh){
   window.masarefyShared=()=>{const f=shared;shared=null;f&&f(true)};
   window.masarefyImport=()=>{const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
   if(!CSS.supports('color','light-dark(#fff,#000)'))$('#banner').innerHTML='<div class="warn">الألوان ممكن تظهر غلط. حدّث «Android System WebView» من Google Play وافتح التطبيق تاني.</div>';
-  else if(fresh){$('#banner').innerHTML='<div class="card" style="margin-top:0"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
+  else if(fresh){$('#banner').innerHTML='<div class="card" style="margin:0 0 12px"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
   masarefyImport();
 }
 function confirmRestore(d){
