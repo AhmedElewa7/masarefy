@@ -201,13 +201,37 @@ public class AppTest {
         js("MasarefyApp.save('" + small + "')");
         for (int n = 0; n < 40 && read(file).length() >= first.length(); n++) Thread.sleep(250);
         assertEquals("{\"app\":\"masarefy\"," + small.substring(1), read(file));
-        assertTrue(Store.prefs(app).getBoolean("backupOk", false));
+        assertEquals(Store.OK, Store.state(app));
+        waitJs("document.querySelector('#toast').innerText.includes('اتحدّثت')");
+
+        // no internet: it says so, and the job sends it by itself once the internet is back
+        Store.pretendRemote = true;
+        try {
+            ui.executeShellCommand("cmd connectivity airplane-mode enable");
+            Thread.sleep(3000);
+            long before = Store.prefs(app).getLong("backupAt", 0);
+            js("MasarefyApp.save('" + small + " ')");
+            waitJs("document.querySelector('#toast').innerText.includes('مفيش نت')");
+            shot("14-offline");
+            assertEquals(Store.WAITING, Store.state(app));
+            assertEquals(before, Store.prefs(app).getLong("backupAt", 0));
+            assertTrue(Store.prefs(app).getBoolean("dirty", false));
+            ui.executeShellCommand("cmd connectivity airplane-mode disable");
+            for (int n = 0; n < 90 && !Store.OK.equals(Store.state(app)); n++) Thread.sleep(1000);
+            assertEquals(Store.OK, Store.state(app));
+            assertTrue(Store.prefs(app).getLong("backupAt", 0) > before);
+            waitJs("document.querySelector('#toast').innerText.includes('Drive')");
+        } finally {
+            Store.pretendRemote = false;
+            ui.executeShellCommand("cmd connectivity airplane-mode disable");
+        }
 
         // the file is gone: the app says so instead of pretending
         DocumentsContract.deleteDocument(app.getContentResolver(), file);
         js("MasarefyApp.save('" + small + "')");
-        for (int n = 0; n < 40 && Store.prefs(app).getBoolean("backupOk", true); n++) Thread.sleep(250);
-        assertFalse(Store.prefs(app).getBoolean("backupOk", true));
+        for (int n = 0; n < 40 && !Store.FAILED.equals(Store.state(app)); n++) Thread.sleep(250);
+        assertEquals(Store.FAILED, Store.state(app));
+        waitJs("document.querySelector('#toast').innerText.includes('ماتحدّثتش')");
     }
 
     private String read(Uri u) throws Exception {

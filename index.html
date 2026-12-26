@@ -223,7 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-26b';
+const APP_VER='2026-12-26c';
 // set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
 const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
@@ -286,8 +286,12 @@ function bootNative(fresh){
   window.masarefyBack=()=>{if($('#sheet').classList.contains('open')){closeSheet();return true}if(U.tab!=='home'){U.tab='home';window.scrollTo(0,0);render();return true}return false};
   window.masarefyShared=()=>{const f=shared;shared=null;f&&f(true)};
   let seen='';
-  window.masarefyStatus=()=>{const n=natStatus(),k=[n.backup,n.backupOk,n.reminder,n.notify,n.lock,U.tab==='more'?n.backupAt:0].join();if(k===seen)return;seen=k;
+  window.masarefyStatus=()=>{const n=natStatus(),k=[n.backup,n.backupState,n.reminder,n.notify,n.lock,U.tab==='more'?n.backupAt:0].join();if(k===seen)return;seen=k;
     if(!$('#sheet').classList.contains('open'))render();else if($('#bkst'))openBackup();else if($('#rmst'))openReminder()};
+  window.masarefyBackup=s=>{const drive=natStatus().drive;
+    if(s==='ok')toast(drive?'النسخة الاحتياطية اتبعتت لـ Drive ✓':'النسخة الاحتياطية اتحدّثت ✓');
+    else if(s==='waiting')toast('مفيش نت. النسخة هتتبعت لوحدها أول ما يرجع',4000);
+    else toast('⚠️ النسخة الاحتياطية ماتحدّثتش. شوفها من «المزيد»',6000)};
   window.masarefyImport=()=>{const o=NAT.takeOpen();if(o==='add')openAdd(null);if(o==='close')openClose();const t=NAT.takeImport();if(t==null)return;const d=parseBackup(t);if(d)confirmRestore(d);else toast('الملف ده مش نسخة احتياطية سليمة')};
   if(!CSS.supports('color','light-dark(#fff,#000)'))$('#banner').innerHTML='<div class="warn">الألوان ممكن تظهر غلط. حدّث «Android System WebView» من Google Play وافتح التطبيق تاني.</div>';
   else if(fresh){$('#banner').innerHTML='<div class="card" style="margin:0 0 12px"><b>أول مرة تفتح التطبيق؟</b><div class="note">لو عندك بيانات في النسخة القديمة، اعمل منها نسخة احتياطية ورجّعها هنا.</div><label class="go2" style="display:grid;place-items:center" for="imp0">استرجاع نسخة احتياطية</label><input type="file" id="imp0" accept=".json,.txt,application/json,text/plain" hidden></div>';$('#imp0').onchange=importJSON}
@@ -298,7 +302,7 @@ const stampTxt=ms=>{const d=new Date(ms);return ds(d)===today()?'النهارد�
 function natReminders(){
   const n=natStatus(),card=(ic,bg,t,d,b)=>`<div class="card remind"><span class="av" style="background:${bg}">${ic}</span><span class="txm"><b>${t}</b><small style="white-space:normal">${d}</small></span>${b}</div>`;
   return (!S.tx.length?'':!n.backup?card('ن','#546e7a','خلّي النسخة الاحتياطية تتعمل لوحدها','ملف واحد على Drive بيتحدّث بعد كل عملية','<button class="chip on" id="dobk">فعّلها</button>')
-    :!n.backupOk?card('!','#d93a40','النسخة الاحتياطية ماتحدّثتش','آخر نسخة وصلت: '+(n.backupAt?stampTxt(n.backupAt):'لسه'),'<button class="chip on" id="dobk">شوفها</button>'):'')
+    :n.backupState==='failed'?card('!','#d93a40','النسخة الاحتياطية ماتحدّثتش','آخر نسخة وصلت: '+(n.backupAt?stampTxt(n.backupAt):'لسه'),'<button class="chip on" id="dobk">شوفها</button>'):'')
    +(S.tx.length&&!n.reminder&&!S.settings.noRemind?card('🌙','#2f6fdb','تحب أفكّرك بقفلة اليوم؟','إشعار كل ليلة لو لسه ماقفلتش','<button class="chip on" id="dorm">فعّله</button><button class="chip" id="norm">لأ</button>'):'');
 }
 function natHomeBind(){
@@ -307,7 +311,7 @@ function natHomeBind(){
 }
 function natCard(){
   const n=natStatus(),li=(id,ic,bg,t,d)=>`<button class="li" id="${id}"><span class="av" style="background:${bg}">${ic}</span><span class="txm"><b>${t}</b><small style="white-space:normal">${d}</small></span></button>`;
-  return `<section class="card">`+li('n-bk','ن','#17a957','النسخة الاحتياطية',!n.backup?'مش متفعّلة، اضغط عشان تفعّلها':n.backupOk?'بتتحدّث لوحدها ✓'+(n.backupAt?' · آخر مرة '+stampTxt(n.backupAt):''):'ماتحدّثتش آخر مرة، اضغط وشوف السبب')
+  return `<section class="card">`+li('n-bk','ن','#17a957','النسخة الاحتياطية',!n.backup?'مش متفعّلة، اضغط عشان تفعّلها':n.backupState==='waiting'?'مستنية النت، وهتتبعت لوحدها':n.backupState==='ok'?'بتتحدّث لوحدها ✓'+(n.backupAt?' · آخر مرة '+stampTxt(n.backupAt):''):'ماتحدّثتش آخر مرة، اضغط وشوف السبب')
    +li('n-rm','🌙','#2f6fdb','تذكير قفلة اليوم',!n.reminder?'مش متفعّل':!n.notify?'الإشعارات مقفولة من إعدادات الموبايل':'كل ليلة الساعة <span class="num">'+esc(n.reminder)+'</span>')
    +(n.canLock||n.lock?li('n-lk','ق','#7a4fc2','قفل التطبيق بالبصمة',n.lock?'شغال ✓ · اضغط عشان توقفه':'مش متفعّل · اضغط عشان تشغّله'):'')
    +(n.canPin?li('n-wd','+','#0f8ad6','زرار سريع على الشاشة الرئيسية','تسجّل عملية من غير ما تدوّر على التطبيق'):'')+`</section>`;
@@ -321,8 +325,8 @@ function openBackup(){
   const hl=x=>{const [d,h]=x.name.split('_');return h?'قبل استرجاع يوم '+dayTxt(d)+' <span class="num">'+esc(h.slice(0,5).replace('-',':'))+'</span>':'آخر يوم '+dayTxt(d)};
   const dayTxt=d=>+d.slice(8)+' '+MONTHS[+d.slice(5,7)-1];
   openSheet(`<div class="ph" id="bkst"><h3>النسخة الاحتياطية</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
-  ${n.backup?`<div class="card" style="margin-top:0;background:var(--bg)"><b>${n.backupOk?'شغالة ✓':'ماتحدّثتش آخر مرة'}</b><div class="note">ملف واحد بيتحدّث لوحده بعد كل عملية. آخر تحديث: ${n.backupAt?stampTxt(n.backupAt):'لسه'}</div></div>
-   ${n.backupOk?'':'<div class="warn" style="margin-top:10px">اتأكد من النت وإن الملف لسه موجود. لو اتمسح، اختار مكان جديد.</div>'}
+  ${n.backup?`<div class="card" style="margin-top:0;background:var(--bg)"><b>${n.backupState==='ok'?'شغالة ✓':n.backupState==='waiting'?'مستنية النت':'ماتحدّثتش آخر مرة'}</b><div class="note">ملف واحد بيتحدّث لوحده بعد كل عملية. آخر مرة اتبعتت: ${n.backupAt?stampTxt(n.backupAt):'لسه'}</div>${n.backupState==='waiting'?'<div class="note">هتتبعت لوحدها أول ما النت يرجع، حتى لو التطبيق مقفول.</div>':''}${n.drive?'<div class="note">الرفع نفسه بيكمّله تطبيق Drive. لو مختار فيه «النقل على Wi-Fi بس»، هتوصل لما تفتح Wi-Fi.</div>':''}</div>
+   ${n.backupState!=='failed'?'':'<div class="warn" style="margin-top:10px">التطبيق هيحاول تاني لوحده. اتأكد إن الملف لسه موجود. لو اتمسح، اختار مكان جديد.</div>'}
    ${n.drive?'':'<div class="warn" style="margin-top:10px">الملف مش على Google Drive، فلو كان على الموبايل نفسه هيضيع معاه.</div>'}
    <button class="go2" id="bkset">غيّر مكان النسخة</button><button class="go2" id="bkoff">وقّف النسخ التلقائي</button>`
   :`<div class="note">بتختار المكان مرة واحدة، وبعدها ملف واحد بيتحدّث لوحده بعد كل عملية. مفيش نسخ كتير تتلخبط فيها.</div>
@@ -609,7 +613,7 @@ function openSheet(html,bind){$('#panel').innerHTML='<div class="grab"></div>'+h
 function closeSheet(){$('#sheet').classList.remove('open');document.body.style.overflow='';render()}
 $('#shade').onclick=closeSheet;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#sheet').classList.contains('open'))closeSheet()});
-function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)}
+function toast(m,ms){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',ms||2600)}
 
 /* ---------- add / edit transaction ---------- */
 let F=null;

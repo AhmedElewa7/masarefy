@@ -129,7 +129,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
-        Store.listener = () -> runOnUiThread(this::changed);
+        Store.listener = state -> runOnUiThread(() -> {
+            changed();
+            if (!isDestroyed()) js("window.masarefyBackup&&masarefyBackup('" + state + "')");
+        });
         Store.backup(this, 0); // anything that didn't reach the backup file last time
     }
 
@@ -372,8 +375,8 @@ public class MainActivity extends Activity {
             String uri = p.getString("backup", null);
             return new JSONObject()
                     .put("backup", uri != null)
-                    .put("drive", uri != null && uri.startsWith("content://com.google.android.apps.docs"))
-                    .put("backupOk", p.getBoolean("backupOk", true))
+                    .put("drive", uri != null && Store.remote(Uri.parse(uri)))
+                    .put("backupState", Store.state(MainActivity.this))
                     .put("backupAt", p.getLong("backupAt", 0))
                     .put("reminder", p.getString("reminder", ""))
                     .put("notify", getSystemService(NotificationManager.class).areNotificationsEnabled())

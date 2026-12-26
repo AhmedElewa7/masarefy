@@ -2,6 +2,8 @@ package io.github.ahmedelewa7.masarefy;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.util.AtomicFile;
 
@@ -19,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * The saved data, in three places:
@@ -32,7 +35,7 @@ final class Store {
     private static final ScheduledExecutorService BACKUP = Executors.newSingleThreadScheduledExecutor();
     private static ScheduledFuture<?> next;
     /** Told on a background thread when a backup finished or failed. */
-    static volatile Runnable listener;
+    static volatile Consumer<String> listener;
 
     private Store() { }
 
@@ -125,7 +128,7 @@ final class Store {
 
     static void setBackup(Context c, Uri uri) {
         prefs(c).edit().putString("backup", uri == null ? null : uri.toString())
-                .remove("backupAt").putBoolean("backupOk", true).putBoolean("dirty", true).apply();
+                .remove("backupAt").remove("backupState").putBoolean("dirty", true).apply();
         backup(c, 0);
     }
 
@@ -137,29 +140,62 @@ final class Store {
         next = BACKUP.schedule(() -> write(c), delay, TimeUnit.MILLISECONDS);
     }
 
+    /** For the job: sends the backup if one is still owed, then calls done. */
+    static void retry(Context context, Runnable done) {
+        Context c = context.getApplicationContext();
+        BACKUP.execute(() -> {
+            if (prefs(c).getBoolean("dirty", false)) write(c);
+            done.run();
+        });
+    }
+
+    /** OK: written, and there was internet to upload it. WAITING: it will be sent when there is. FAILED: couldn't write. */
+    static final String OK = "ok", WAITING = "waiting", FAILED = "failed";
+
+    static String state(Context c) {
+        return prefs(c).getString("backupState", OK);
+    }
+
+    /** A file on the phone itself needs no internet. Anything else is a cloud app such as Drive. */
+    static boolean remote(Uri uri) {
+        return pretendRemote || !String.valueOf(uri.getAuthority()).startsWith("com.android.");
+    }
+
+    static boolean pretendRemote; // for the tests, which have no Drive account
+
+    private static boolean online(Context c) {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        return n != null && n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
     private static void write(Context c) {
         SharedPreferences p = prefs(c);
-        String uri = p.getString("backup", null);
-        if (uri == null) return;
+        String target = p.getString("backup", null);
+        if (target == null) return;
+        Uri uri = Uri.parse(target);
         p.edit().putBoolean("dirty", false).apply(); // a save during the write sets it again
-        boolean ok = false;
+        boolean written = false;
         try {
             String json = load(c);
             if (json == null || !json.startsWith("{")) return;
             byte[] data = ("{\"app\":\"masarefy\"," + json.substring(1)).getBytes(StandardCharsets.UTF_8);
             // "wt" empties the file first, or a shorter backup would leave the end of the old one
-            try (OutputStream out = c.getContentResolver().openOutputStream(Uri.parse(uri), "wt")) {
+            try (OutputStream out = c.getContentResolver().openOutputStream(uri, "wt")) {
                 out.write(data);
             }
-            ok = true;
+            written = true;
         } catch (IOException | RuntimeException e) {
             android.util.Log.w("masarefy", "backup failed", e);
         }
-        SharedPreferences.Editor e = p.edit().putBoolean("backupOk", ok);
-        if (ok) e.putLong("backupAt", System.currentTimeMillis());
-        else e.putBoolean("dirty", true); // tried again on the next change or the next time the app opens
+        boolean online = !remote(uri) || online(c);
+        String state = !online ? WAITING : written ? OK : FAILED;
+        SharedPreferences.Editor e = p.edit().putString("backupState", state);
+        if (state.equals(OK)) e.putLong("backupAt", System.currentTimeMillis());
+        else e.putBoolean("dirty", true); // written again once online, whatever the cloud app did with it offline
         e.apply();
-        Runnable l = listener;
-        if (l != null) l.run();
+        if (!state.equals(OK)) BackupJob.whenOnline(c);
+        Consumer<String> l = listener;
+        if (l != null) l.accept(state);
     }
 }
