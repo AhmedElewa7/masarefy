@@ -1,0 +1,24 @@
+
+io.github.ahmedelewa7.masarefy.AppTest:.............
+
+Time: 253.514
+
+OK (13 tests)
+
+
+
+io.github.ahmedelewa7.masarefy.AppTest:.
+
+Time: 82.028
+
+OK (1 test)
+
+
+
+io.github.ahmedelewa7.masarefy.AppTest:.
+
+Time: 80.003
+
+OK (1 test)
+
+
