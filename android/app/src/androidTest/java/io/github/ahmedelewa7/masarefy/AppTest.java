@@ -321,6 +321,29 @@ public class AppTest {
         assertEquals("said once a day", 0, nm.getActiveNotifications().length);
     }
 
+    /** The app was closed for three days: each one is logged with its own date, and a day that didn't happen can be taken back for good. */
+    @Test public void dailyItemCatchesUpAndADayCanBeUndone() throws Exception {
+        String last = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(System.currentTimeMillis() - 3 * 86_400_000L));
+        Files.write(data.toPath(), BACKUP.replace("\"v\":3", "\"v\":3,\"rec\":[{\"id\":\"r1\",\"freq\":\"1\",\"mode\":\"auto\",\"lastDay\":\"" + last
+                + "\",\"tpl\":{\"type\":\"exp\",\"amount\":10,\"fee\":0,\"cat\":\"e1\",\"wallet\":\"w1\",\"note\":\"يومي تجربة\"}}]")
+                .getBytes(StandardCharsets.UTF_8));
+        open(new Intent(Intent.ACTION_MAIN));
+        assertEquals(3, saved().split("يومي تجربة", -1).length - 2); // once in the template
+        assertEquals("720", js("bal('w1')"));
+        shot("18-daily");
+        js("document.querySelector('#chgo').click()");
+        waitJs("document.querySelectorAll('[data-chno]').length===3");
+        shot("19-daily-check");
+        js("document.querySelector('[data-chno]').click()");
+        waitJs("document.querySelectorAll('[data-chno]').length===2");
+        js("document.querySelector('#chok').click()");
+        waitJs("!document.querySelector('#chgo')&&bal('w1')===730");
+        activity.finish();
+        ins.waitForIdleSync();
+        open(new Intent(Intent.ACTION_MAIN));
+        assertEquals("the day taken back stays away", "730", js("bal('w1')"));
+    }
+
     private int lockVisibility() {
         int[] v = new int[1];
         ins.runOnMainSync(() -> v[0] = activity.lock.getVisibility());

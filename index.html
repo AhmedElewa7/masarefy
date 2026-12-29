@@ -223,7 +223,7 @@ const DEF=()=>({
   people:[],
   jam:[],lastWallet:null,v:3});
 
-const APP_VER='2026-12-26e';
+const APP_VER='2026-12-29a';
 // set only inside the Android app (android/): keeps the data in the app's own file, shares and restores backups
 const NAT=window.MasarefyApp||null;
 const S={settings:null,tx:[],mode:'loading',db:null,uid:null};
@@ -425,7 +425,7 @@ function period(off=0){let ym=today().slice(0,7);if(payStart(ym).date>today())ym
   ym=shiftMonth(ym,off);const a=payStart(ym),b=payStart(shiftMonth(ym,1));return{a,b,end:addDays(b.date,-1),has:t=>sinceP(t,a)&&!sinceP(t,b)}}
 /* core: the essential categories and charity. The monthly work transport has its own money, so it is in neither */
 function bucket(t){if(t.type!=='exp'||!isMine(t))return null;const c=catOf(t);
-  if(/المواصلات/.test(c?.name||'')&&/مواصلات(ال)?شغل/.test(nmOf(t.det+' '+t.sub+' '+t.note)))return'work';
+  if(S.settings.plan?.work!==false&&/المواصلات/.test(c?.name||'')&&/مواصلات(ال)?شغل/.test(nmOf(t.det+' '+t.sub+' '+t.note)))return'work';
   return (t.pri||c?.pri||'عادي')==='أساسي'||nmOf(t.sub)==='الصدقة'?'core':'normal'}
 function periodSpend(P,skip){const o={core:0,normal:0,work:0,sadaqa:0,unk:0,adj:0};
   S.tx.forEach(t=>{if(!P.has(t)||(skip&&skip(t)))return;o.normal+=FE(t);const b=bucket(t);
@@ -434,6 +434,8 @@ function periodSpend(P,skip){const o={core:0,normal:0,work:0,sadaqa:0,unk:0,adj:
   const lost=Math.max(0,-o.adj);o.normal+=lost;o.unk+=lost;return o}
 /* monthly payments that are still to be logged inside this budget month */
 function recLeft(P,skipToday){const o={core:0,normal:0,work:0};(S.settings.rec||[]).forEach(r=>{if(r.tpl.type!=='exp')return;const b=bucket(r.tpl);if(!b)return;
+    if(skipToday)S.tx.forEach(t=>{if(t.rec===r.id&&t.date===today())o[b]+=A(t)});
+    if(r.freq){if(r.mode!=='off')for(let d=addDays(r.lastDay,1),g=0;d<=P.end&&g++<62;d=addDays(d,1))if(recOn(r,d))o[b]+=A(r.tpl);return}
     for(let m=shiftMonth(r.last,1),g=0;g<3;g++,m=shiftMonth(m,1)){const d=m+'-'+pad(Math.min(+r.day,dim(m)));if(d>P.end)break;if(d>=P.a.date)o[b]+=A(r.tpl)}
     if(skipToday&&r.paidOn===today())o[b]+=A(r.tpl)});return o}
 function budget(){const pl=S.settings.plan;if(!pl)return null;const P=period(),t0=today(),days=dayDiff(t0,P.end)+1;
@@ -461,7 +463,7 @@ function dueList(){const t0=today(),cm=t0.slice(0,7),far=addDays(t0,62),L=[],add
     let m=cm;while(at(m,day)<t0||addDays(at(m,day),-STMT_DAYS)<=last)m=shiftMonth(m,1);const due=at(m,day);
     const oth=S.settings.people.filter(p=>nw.by[p.id]).reduce((s,p)=>{const sc=planSched(p,personNet(p));return s+(sc?Math.min(nw.by[p.id],sc.open.filter(i=>i.due<=due&&addDays(i.due,-STMT_DAYS)>last).reduce((q,i)=>q+i.left,0)):0)},0);
     add(due,w.name,Math.min(cardDebt(w),Math.max(0,cardDebt(w)-nw.others)+oth),'out','card',{wallet:w.id,approx:true})});
-  (S.settings.rec||[]).forEach(r=>{if(r.tpl.type!=='exp')return;for(let m=shiftMonth(r.last,1),g=0;g<3;g++,m=shiftMonth(m,1))add(at(m,+r.day),recName(r),A(r.tpl),'out','rec',{rec:r.id,auto:r.mode==='auto'})});
+  (S.settings.rec||[]).forEach(r=>{if(r.tpl.type!=='exp'||r.freq)return;for(let m=shiftMonth(r.last,1),g=0;g<3;g++,m=shiftMonth(m,1))add(at(m,+r.day),recName(r),A(r.tpl),'out','rec',{rec:r.id,auto:r.mode==='auto'})});
   const pl=S.settings.plan;if(pl&&+pl.sadaqa>0){const P=period(),g=+pl.sadaqa-periodSpend(P).sadaqa;if(g>0.005)add(P.end,'الصدقة',g,'out','sadaqa');else add(P.b.date,'الصدقة',+pl.sadaqa,'out','sadaqa')}
   return L.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:b.amount-a.amount)}
 /* notifications: the day before each date, and the report on payday. The app shows them, this only says what and when */
@@ -514,6 +516,7 @@ function txView(t){
   if(t.note)sub.unshift(t.note);
   if(t.det)sub.unshift(t.det);
   if(t.noBal)sub.push('مش من فلوسي');
+  if(t.rec)sub.push('اتسجلت لوحدها');
   if(t.pend)sub.unshift('⚡ محتاجة تكملة');
   letter=t.type==='ain'||t.type==='aout'?'أ':t.type==='jp'||t.type==='jr'?'ج':ini(c?.name||name);
   if(t.type==='tr'&&t.toAmt!=null&&wc(t.to)!==wc(t.wallet))sub.push('وصل '+fmtC(+t.toAmt,wc(t.to)));
@@ -522,7 +525,12 @@ function txView(t){
 }
 
 /* ---------- render ---------- */
+/* the app can stay open past midnight: a new day brings its own repeating items */
+let dayNow=today();
+const dayTick=()=>{if(S.settings&&today()!==dayNow&&!$('#sheet').classList.contains('open'))render()};
+setInterval(dayTick,30000);document.addEventListener('visibilitychange',dayTick);
 function render(){
+  dayNow=today();
   const v=$('#view');
   if(!S.settings){v.innerHTML='<div class="empty"><b>بنحمّل بياناتك…</b>ثواني</div>';return}
   if(!S.settings.jam)S.settings.jam=[];
@@ -559,18 +567,19 @@ function renderHome(){
   const lb=S.settings.lastBackup,bd=lb?Math.round((new Date(today()+'T12:00')-new Date(lb+'T12:00'))/864e5):null;
   const brem=NAT?natReminders():S.tx.length&&(bd===null||bd>=7)?`<div class="card remind"><span class="av" style="background:#546e7a">ن</span><span class="txm"><b>${bd===null?'لسه ماعملتش نسخة احتياطية':'بقالك '+bd+' يوم من غير نسخة احتياطية'}</b><small>عشان بياناتك متضيعش لو حصل حاجة للموبايل</small></span><button class="chip on" id="dobak">اعملها</button></div>`:'';
   const cmo=today().slice(0,7),dd=+today().slice(8);
-  const rrem=S.settings.rec.filter(r=>r.mode==='ask'&&r.last<cmo&&dd>=Math.min(+r.day,28)).map(r=>`<div class="card remind"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))} ميعاده الشهر ده</b><small><span class="num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span> · يوم ${r.day}</small></span><button class="chip on" data-recgo="${esc(r.id)}">سجّلها</button><button class="chip" data-recskip="${esc(r.id)}">تخطّى</button></div>`).join('');
+  const rrem=S.settings.rec.filter(r=>r.mode==='ask'&&!r.freq&&r.last<cmo&&dd>=Math.min(+r.day,28)).map(r=>`<div class="card remind"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))} ميعاده الشهر ده</b><small><span class="num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span> · يوم ${r.day}</small></span><button class="chip on" data-recgo="${esc(r.id)}">سجّلها</button><button class="chip" data-recskip="${esc(r.id)}">تخطّى</button></div>`).join('');
   const vrem=S.settings.lastReview!==cmo&&dd>=+S.settings.reviewDay?`<div class="card remind"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>وقت مراجعة الأرصدة</b><small>قارن كل محفظة بالرصيد الحقيقي في البنك أو في إيدك</small></span><button class="chip on" id="dorev">راجع</button></div>`:'';
   const hr=new Date().getHours(),pendN=S.tx.filter(x=>x.pend).length;
   const crem=S.tx.length&&S.settings.lastClose!==t&&hr>=19?`<div class="card remind"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>دقيقتين: سجّل اللي ناقص من رسايل البنك، وعدّ الكاش اللي معاك</small></span><button class="chip on" id="doclose">يلا</button></div>`:'';
   const pnrem=pendN&&!U.pend?`<div class="card remind"><span class="av" style="background:#f08c1a">⚡</span><span class="txm"><b>عندك ${pendN} عملية محتاجة تكملة</b><small>اتسجلت بسرعة من غير قسم، كمّلها وانت فاكر</small></span><button class="chip on" id="dopend">كمّلها</button></div>`:'';
   const frem=S.settings.wallets.filter(w=>+w.floor>0&&!w.credit&&bal(w.id)<w.floor-0.005).map(w=>`<div class="card remind"><span class="av" style="background:#d93a40">!</span><span class="txm"><b>${esc(w.name)} تحت حد الأمان</b><small>فيها <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span> والحد <span class="num">${esc(fmtC(w.floor,w.cur))}</span></small></span></div>`).join('');
+  const cl=chkL(),chrem=cl.length?`<div class="card remind"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${cl.length===1?esc(cl[0].note||txView(cl[0]).name)+' <span class="num">'+esc(fmtC(cl[0].amount,wc(cl[0].wallet)))+'</span>':'اتسجلت لوحدها '+cl.length+' عمليات'}</b><small>${cl.length===1?'اتسجلت لوحدها · '+(cl[0].date===t?'النهارده':cl[0].date===y?'امبارح':dTxt(cl[0].date)):'شوف لو فيه يوم ماحصلش'}</small></span>${cl.length===1?`<button class="chip" id="chno">ماحصلش</button><button class="chip on" id="chyes">تمام</button>`:'<button class="chip on" id="chgo">راجعها</button>'}</div>`:'';
   const lp=S.settings.plan?period(-1):null,rprem=lp&&dayDiff(lp.b.date,t)<=7&&S.settings.lastReport!==lp.a.ym&&S.tx.some(lp.has)?`<div class="card remind"><span class="av" style="background:#2f6fdb">ت</span><span class="txm"><b>تقرير الشهر اللي فات جاهز</b><small>صرفت كام وعلى إيه</small></span><button class="chip on" id="dorep">شوفه</button></div>`:'';
   const wf=U.wal||U.pend?`<div class="chips" style="margin-top:10px">${U.wal?`<button class="chip on" id="clrw">${esc(W(U.wal)?.name||'')} ✕</button>`:''}${U.pend?'<button class="chip on" id="clrp">⚡ محتاجة تكملة ✕</button>':''}</div>`:'';
   $('#view').innerHTML=`
   <section class="hero"><div class="lbl">معاك دلوقتي</div><div class="big num">${fmt(total())} <span style="font-size:16px">ج.م</span></div>${(()=>{const m=amanah(),h=S.settings.wallets.filter(w=>w.include&&!w.invest).reduce((s,w)=>s+amInWallet(m,w.id)*rateOf(w.cur),0);return h>0.005?`<div class="amline">منهم <b class="num">${fmt(h)}</b> فلوس ناس (أمانة) · فلوسك إنت <b class="num">${fmt(total()-h)}</b></div>`:''})()}
    <div class="row"><div><small>النهارده</small><b class="num">${fmt(spent(t,t))}</b></div><div><small>امبارح</small><b class="num">${fmt(spent(y,y))}</b></div><div><small>الأسبوع</small><b class="num">${fmt(spent(weekStart(),t))}</b></div><div><small>الشهر</small><b class="num">${fmt(spent(t.slice(0,8)+'01',t))}</b></div></div>
-   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${budgetCard()}${rprem}${frem}${crem}${pnrem}${vrem}${rrem}${rem}${prem}${brem}
+   <div style="font-size:12px;opacity:.8;margin-top:8px">الأرقام اللي تحت = صرفت كام (شامل الرسوم)</div></section>${budgetCard()}${chrem}${rprem}${frem}${crem}${pnrem}${vrem}${rrem}${rem}${prem}${brem}
   <div class="bar"><button class="mbtn" id="mprev" aria-label="الشهر اللي فات">›</button><div class="mname">${U.pend?'كل الشهور':mLabel(U.month)}</div><button class="mbtn" id="mnext" aria-label="الشهر الجاي">‹</button></div>
   <div class="sum3"><div><small>دخل</small><b class="num pos">${fmt(inc)}</b></div><div><small>مصروف</small><b class="num neg">${fmt(ex)}</b></div><div><small>الفرق</small><b class="num ${inc-ex<0?'neg':'pos'}">${fmt(inc-ex)}</b></div></div>
   <input class="search" id="q" placeholder="دوّر على عملية، قسم، ملاحظة…" value="${esc(U.q)}">${wf}
@@ -582,6 +591,7 @@ function renderHome(){
   if(NAT)natHomeBind();
   if($('#dobak'))$('#dobak').onclick=exportJSON;
   if($('#dorev'))$('#dorev').onclick=openReview;
+  if($('#chgo'))$('#chgo').onclick=openChk;if($('#chno'))$('#chno').onclick=()=>undoRec(cl[0].id);if($('#chyes'))$('#chyes').onclick=()=>{chkOk();lsSet();render()};
   if($('#dorep'))$('#dorep').onclick=()=>openReport(-1);
   if($('#bgo'))$('#bgo').onclick=openBudget;if($('#bset'))$('#bset').onclick=openPlanSet;if($('#dgo'))$('#dgo').onclick=openDue;
   if($('#doclose'))$('#doclose').onclick=openClose;
@@ -692,7 +702,7 @@ function renderMore(){
    <button class="li" id="m-ppl"><span class="av" style="background:#7a4fc2">د</span><span class="txm"><b>الديون والجمعيات</b><small>السلف، الأقساط، الجمعيات، الأمانات</small></span></button>
    <button class="li" id="m-bud"><span class="av" style="background:#17a957">م</span><span class="txm"><b>ميزانية الشهر وحدود الأمان</b><small>${S.settings.plan?'أساسي '+fmt(S.settings.plan.core)+' · عادي '+fmt(S.settings.plan.normal):'لسه ماتظبطتش'}</small></span></button>
    <button class="li" id="m-due"><span class="av" style="background:#7a4fc2">ج</span><span class="txm"><b>اللي جاي عليك</b><small>الأقساط والمواعيد، واللي هيجيلك</small></span></button>
-   <button class="li" id="m-rec"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>المصاريف المتكررة</b><small>الحاجات اللي بتتكرر كل شهر</small></span></button>
+   <button class="li" id="m-rec"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>الحاجات المتكررة</b><small>تتسجل لوحدها كل يوم أو في أيام معينة أو كل شهر</small></span></button>
    <button class="li" id="m-close"><span class="av" style="background:#2f6fdb">🌙</span><span class="txm"><b>قفلة اليوم</b><small>عدّ الكاش وقارن البنك كل ليلة · ${S.settings.lastClose===today()?'قفلت النهارده ✓':'آخر قفلة: '+esc(S.settings.lastClose||'لسه')}</small></span></button>
    <button class="li" id="m-rev"><span class="av" style="background:#17a957">✓</span><span class="txm"><b>مراجعة الأرصدة</b><small>قارن التطبيق بالحقيقة · التذكير يوم ${esc(S.settings.reviewDay)} كل شهر</small></span></button>
    <button class="li" id="m-rates"><span class="av" style="background:#c9a227">$</span><span class="txm"><b>العملات وسعر الدهب</b><small>دولار ${esc(fmt(S.settings.cur?.USD?.r||0))} · عيار 21 ${esc(fmt(S.settings.gold?.price?.[21]||0))}</small></span></button></section>${NAT?natCard():''}
@@ -775,14 +785,15 @@ function drawAdd(){
   <div class="fl">التاريخ</div><div class="row2"><div class="chips"><button class="chip ${F.date===today()?'on':''}" data-d="0">النهارده</button><button class="chip ${F.date===addDays(today(),-1)?'on':''}" data-d="-1">امبارح</button></div><input class="in" type="date" id="date" value="${esc(F.date)}" aria-label="التاريخ"></div>
   ${F.showMore?`<div class="fl">ملاحظة</div><input class="in" id="note" value="${esc(F.note)}" placeholder="${isDebt?'مثلاً: سلفة لحد آخر الشهر':'مثلاً: عشا مع الشلة'}">
    ${ty==='exp'?`<div class="fl">الأولوية <small>لو سبتها هتاخد أولوية القسم</small></div><div class="chips">${PRI.map(p=>`<button class="chip ${F.pri===p?'on':''}" data-pri="${p}">${p}</button>`).join('')}</div>`:''}
-   ${!F.isEdit&&(ty==='exp'||ty==='inc'||ty==='tr')?`<label class="sw"><span>كررها كل شهر<small>زي الإنترنت أو الجيم أو الاشتراكات</small></span><input type="checkbox" id="recon" ${F.recOn?'checked':''}></label>${F.recOn?`<div class="seg t2"><button data-recm="auto" class="${F.recMode!=='ask'?'on':''}">تتسجل لوحدها</button><button data-recm="ask" class="${F.recMode==='ask'?'on':''}">فكّرني بس</button></div>`:''}`:''}
-   ${ty==='exp'||ty==='inc'?`<label class="sw"><span>مش من فلوسي<small>تتسجل في المصاريف بس متنقصش الرصيد</small></span><input type="checkbox" id="nob" ${F.noBal?'checked':''}></label>`:''}`:`<button class="chip" id="more" style="margin-top:14px">+ ملاحظة وخيارات تانية</button>`}
+   ${ty==='exp'||ty==='inc'?`<label class="sw"><span>مش من فلوسي<small>تتسجل في المصاريف بس متنقصش الرصيد</small></span><input type="checkbox" id="nob" ${F.noBal?'checked':''}></label>`:''}`:''}
+  ${!F.showMore||(!F.isEdit&&canRepeat(ty))?`<div class="chips" style="margin-top:14px">${F.showMore?'':'<button class="chip" id="more">+ ملاحظة وخيارات تانية</button>'}${!F.isEdit&&canRepeat(ty)?`<button class="chip ${F.recOn?'on':''}" id="reptg">🔁 كررها لوحدها</button>`:''}</div>`:''}
+  ${F.recOn&&!F.isEdit&&canRepeat(ty)?`<div class="fl">بتتكرر إمتى؟</div>${freqUI(F.recF||'',F.recD||[])}${F.recF?'<div class="note" style="margin-top:8px">هتتسجل لوحدها من بعد العملية دي. ولو فيه يوم ماحصلتش، اضغط «ماحصلش» من الرئيسية.</div>':`<div class="seg t2" style="margin-top:8px"><button data-recm="auto" class="${F.recMode!=='ask'?'on':''}">تتسجل لوحدها</button><button data-recm="ask" class="${F.recMode==='ask'?'on':''}">فكّرني بس</button></div>`}`:''}
   <div class="err" id="err"></div>
   <button class="go" id="save">${F.isEdit?'حفظ التعديل':'حفظ'}</button>
   ${F.isEdit?'<button class="go2" id="dup">سجّلها تاني بتاريخ النهارده</button><button class="del" id="del">مسح العملية</button>':'<button class="go2" id="save2">حفظ وأضيف كمان</button>'+(ty==='exp'&&!F.cat?'<button class="go2" id="quick">⚡ حفظ سريع، أكمّل القسم بعدين</button>':'')}`,bindAdd);
 }
 function inlineAdd(box,ph,cb){$(box).innerHTML=`<div class="row2" style="margin-top:8px"><input class="in" id="ia" placeholder="${esc(ph)}"><button class="go2" style="margin:0" id="iab">إضافة</button></div>`;const i=$('#ia');i.focus();const go=()=>{const v=i.value.trim();if(v)cb(v)};$('#iab').onclick=go;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}}}
-function readInputs(){const a=$('#amt');if(a)F.amountTxt=a.value;const f=$('#fee');if(f)F.fee=calc(f.value)||0;const n=$('#note');if(n)F.note=n.value;const d=$('#date');if(d&&d.value)F.date=d.value;const nb=$('#nob');if(nb)F.noBal=nb.checked;const pm=$('#pmon');if(pm)F.pmon=pm.value;const ta=$('#toamt');if(ta)F.toAmt=ta.value;const ro=$('#recon');if(ro)F.recOn=ro.checked;const n2=$('#nob2');if(n2)F.noBal=n2.checked}
+function readInputs(){const a=$('#amt');if(a)F.amountTxt=a.value;const f=$('#fee');if(f)F.fee=calc(f.value)||0;const n=$('#note');if(n)F.note=n.value;const d=$('#date');if(d&&d.value)F.date=d.value;const nb=$('#nob');if(nb)F.noBal=nb.checked;const pm=$('#pmon');if(pm)F.pmon=pm.value;const ta=$('#toamt');if(ta)F.toAmt=ta.value;const n2=$('#nob2');if(n2)F.noBal=n2.checked}
 function bindAdd(){
   const P=$('#panel');const re=()=>{readInputs();const y=P.scrollTop;drawAdd();$('#panel').scrollTop=y};
   $('#cls').onclick=closeSheet;
@@ -812,7 +823,8 @@ function bindAdd(){
   P.querySelectorAll('[data-amx]').forEach(b=>b.onclick=()=>{F.am=b.dataset.amx||null;F.amSrc=null;if(F.am&&!F.amMode)F.amMode='for';re()});
   P.querySelectorAll('[data-amm]').forEach(b=>b.onclick=()=>{F.amMode=b.dataset.amm;re()});
   P.querySelectorAll('[data-recm]').forEach(b=>b.onclick=()=>{F.recMode=b.dataset.recm;re()});
-  if($('#recon'))$('#recon').onchange=()=>{F.recOn=$('#recon').checked;re()};
+  P.querySelectorAll('[data-rf]').forEach(b=>b.onclick=()=>{F.recF=b.dataset.rf;if(F.recF==='w'&&!F.recD)F.recD=[...WORKD];re()});P.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{F.recD=dowsFlip(F.recD||[],+b.dataset.rd);re()});
+  if($('#reptg'))$('#reptg').onclick=()=>{F.recOn=!F.recOn;if(F.recOn&&F.recF==null)F.recF='1';re()};
   P.querySelectorAll('[data-ad]').forEach(b=>b.onclick=()=>{F.type=b.dataset.ad;if(F.type==='aout'&&F.person&&AMx()[F.person]){const o=AMx()[F.person],best=Object.entries(o).sort((a,b)=>b[1]-a[1])[0];if(best&&best[1]>0)F.wallet=best[0]}re()});
   P.querySelectorAll('[data-amf]').forEach(b=>b.onclick=()=>{F.amFor=b.dataset.amf||null;re()});
   if($('#more'))$('#more').onclick=()=>{F.showMore=true;re()};
@@ -838,6 +850,7 @@ function doSave(again,quick){
   if((ty==='dp'||ty==='dr'||ty==='ain'||ty==='aout')&&!F.person)return e('اختار الشخص');
   if((ty==='jp'||ty==='jr')&&!F.jam)return e('اختار الجمعية');
   if(!F.date)return e('اختار التاريخ');
+  if(F.recOn&&!F.isEdit&&canRepeat(ty)&&F.recF==='w'&&!(F.recD||[]).length)return e('اختار أيام التكرار');
   const sig=[ty,amt,F.fee,F.wallet].join(),fw=W(F.wallet);
   if(OUT.has(ty)&&+fw?.floor>0&&!fw.credit&&F.warned!==sig){const old=F.isEdit?S.tx.find(x=>x.id===F.id):null,was=bal(F.wallet)+(old?-eff(old,F.wallet):0),aft=was-amt-(+F.fee||0),c=wc(F.wallet);
     if(!F.noBal&&aft<fw.floor-0.005){F.warned=sig;return e('⚠ كده '+fw.name+' هتبقى '+fmtC(Math.round(aft*100)/100,c)+'، وحد الأمان '+fmtC(fw.floor,c)+'. ناقص عنه '+fmtC(Math.round((fw.floor-aft)*100)/100,c)+'. ادفع من محفظة تانية، ولو متأكد اضغط حفظ تاني.')}}
@@ -856,7 +869,7 @@ function doSave(again,quick){
   if(!F.isEdit&&!F.dupWarned){const dd=dupOf(t);if(dd){F.dupWarned=true;const v=txView(dd);return e('⚠ فيه عملية زيها بالظبط متسجلة: '+v.name+' '+v.txt+' يوم '+dd.date+' من '+(W(dd.wallet)?.name||'')+'. لو دي عملية تانية فعلاً اضغط حفظ تاني.')}}
   saveTx(t);
   if(F.recId){const r=S.settings.rec.find(x=>x.id===F.recId);if(r){r.last=t.date.slice(0,7);r.paidOn=t.date;saveSettings()}}
-  if(F.recOn&&!F.isEdit){const tpl={type:t.type,amount:t.amount,fee:t.fee,cat:t.cat,sub:t.sub,det:t.det,wallet:t.wallet,to:t.to,note:t.note,pri:t.pri,am:t.am||null,amMode:t.amMode||null,toAmt:t.toAmt??null};S.settings.rec.push({id:uid(),tpl,day:+t.date.slice(8),mode:F.recMode==='ask'?'ask':'auto',last:t.date.slice(0,7)});saveSettings();toast('اتسجلت واتعملت متكررة ✓')}
+  if(F.recOn&&!F.isEdit&&canRepeat(ty)){const tpl=tplOf(t);S.settings.rec.push(F.recF?{id:uid(),tpl,freq:F.recF,dows:F.recD||[],from:t.date,lastDay:t.date,mode:'auto'}:{id:uid(),tpl,day:+t.date.slice(8),mode:F.recMode==='ask'?'ask':'auto',last:t.date.slice(0,7)});saveSettings();toast('اتسجلت واتعملت متكررة ✓')}
   if(pmon!=null&&t.person&&NEWDEBT.has(t.dk)){const pp=person(t.person);if(pp&&(+pp.monthly||0)!==pmon){pp.monthly=pmon;saveSettings()}}
   if(t.wallet&&S.settings.lastWallet!==t.wallet&&ty!=='adj'){S.settings.lastWallet=t.wallet;saveSettings()}
   const bg=!F.isEdit&&t.date===today()&&['core','normal'].includes(bucket(t))?budget():null;
@@ -881,31 +894,78 @@ function openCatStats(id,a,b){
 
 /* ---------- recurring, review, rates, gold ---------- */
 const dim=m=>{const [y,mo]=m.split('-').map(Number);return new Date(y,mo,0).getDate()};
-function recName(r){const t=r.tpl,c=t.type==='exp'?S.settings.exp.find(x=>x.id===t.cat):t.type==='inc'?S.settings.inc.find(x=>x.id===t.cat):null;return t.note||(c?c.name+(t.sub?' · '+t.sub:''):t.type==='tr'?'تحويل '+(W(t.wallet)?.name||'')+' ← '+(W(t.to)?.name||''):'عملية متكررة')}
-function runRec(){let ch=false;const cm=today().slice(0,7),dd=+today().slice(8);
-  (S.settings.rec||[]).forEach(r=>{if(r.mode!=='auto')return;let m=shiftMonth(r.last,1),g=0;
+function recName(r){const t=r.tpl,c=t.type==='exp'?S.settings.exp.find(x=>x.id===t.cat):t.type==='inc'?S.settings.inc.find(x=>x.id===t.cat):null;return t.note||(c?c.name+(t.sub?' · '+t.sub:''):t.type==='tr'?'تحويل '+(W(t.wallet)?.name||'')+' ← '+(W(t.to)?.name||''):t.jam?'قسط '+(jamOf(t.jam)?.name||'جمعية'):t.person?txView(t).name+' · '+(person(t.person)?.name||''):'عملية متكررة')}
+/* r.freq: none = once a month on r.day; '1' every day; '2' every other day counted from r.from; 'w' on the weekdays in r.dows. r.lastDay = the last day already handled */
+const FREQ=[['1','كل يوم'],['2','يوم ويوم'],['w','أيام معينة'],['','كل شهر']];
+const recOn=(r,d)=>r.freq==='1'||(r.freq==='2'?dayDiff(r.from,d)%2===0:(r.dows||[]).includes(new Date(d+'T12:00').getDay()));
+const recWhen=r=>!r.freq?'يوم '+r.day+' كل شهر · '+(r.mode==='auto'?'بتتسجل لوحدها':'بتفكّرك بس'):r.mode==='off'?(r.why?'واقفة: '+r.why:'واقفة مؤقتًا'):r.freq==='w'?(r.dows||[]).slice().sort((a,b)=>(a+1)%7-(b+1)%7).map(d=>DAYS[d]).join('، '):FREQ.find(f=>f[0]===r.freq)[1];
+function recTx(r,id,date){const p=r.tpl,t={...JSON.parse(JSON.stringify(p)),id,date,created:Date.now(),person:p.person||null,jam:p.jam||null,dk:p.dk||null,amFor:p.amFor||null,noBal:!!p.noBal,rec:r.id};
+  if(t.wallet&&wc(t.wallet)!=='EGP')t.rate=rateOf(wc(t.wallet));if(t.toAmt==null)delete t.toAmt;return t}
+const canRepeat=ty=>ty!=='adj'&&ty!=='jr';
+const tplOf=t=>{const o={};['type','amount','fee','cat','sub','det','wallet','to','note','pri','person','jam','dk','amFor','am','amMode','amSrc'].forEach(k=>o[k]=t[k]??null);o.fee=o.fee||0;o.note=o.note||'';o.pri=o.pri||'';o.sub=o.sub||'';o.det=o.det||'';o.toAmt=t.toAmt??null;if(t.noBal)o.noBal=true;return o};
+/* why a repeating transaction can't go on by itself, or '' */
+function recStop(r){const t=r.tpl,who=t.type==='aout'?t.person:t.type==='exp'?t.am:t.type==='tr'?t.amFor:null,need=(+t.amount||0);
+  if(who){const src=t.amSrc||t.wallet,av=(amanah()[who]||{})[src]||0;if(need*rateOf(wc(t.wallet))/(rateOf(wc(src))||1)>av+0.005)return'فلوس '+(person(who)?.name||'')+' في '+(W(src)?.name||'')+' مش مكفية'}
+  if(t.type==='dp'&&t.dk==='repay'&&person(t.person)&&personNet(person(t.person))>-0.005)return'اللي عليك لـ '+person(t.person).name+' خلص';
+  if(t.type==='dr'&&t.dk==='back'&&person(t.person)&&personNet(person(t.person))<0.005)return'اللي ليك عند '+person(t.person).name+' خلص';
+  if(t.type==='jp'){const j=jamOf(t.jam);if(!j||!(jamInfo(j).remain>0.005))return'الجمعية خلصت'}
+  return''}
+function runRec(){let ch=false;const cm=today().slice(0,7),dd=+today().slice(8),t0=today();
+  /* daily ones: every day missed since the app was last open, marked so the user can take back a day that didn't happen */
+  (S.settings.rec||[]).forEach(r=>{if(!r.freq||!(r.lastDay<t0))return;
+    if(r.mode!=='off')for(let d=r.lastDay<addDays(t0,-62)?addDays(t0,-62):addDays(r.lastDay,1);d<=t0;d=addDays(d,1)){const id='r'+r.id+'-'+d;if(!recOn(r,d)||S.tx.some(t=>t.id===id))continue;
+      const why=recStop(r);if(why){r.mode='off';r.why=why;setTimeout(()=>toast('وقفنا «'+recName(r)+'»: '+why,5000),300);break}S.tx.push({...recTx(r,id,d),chk:true})}
+    r.lastDay=t0;ch=true});
+  (S.settings.rec||[]).forEach(r=>{if(r.mode!=='auto'||r.freq)return;let m=shiftMonth(r.last,1),g=0;
     while(m<=cm&&g++<36){const day=Math.min(+r.day,dim(m));if(m===cm&&dd<day)break;const id='r'+r.id+'-'+m;
-      if(!S.tx.some(t=>t.id===id)){const t={...JSON.parse(JSON.stringify(r.tpl)),id,date:m+'-'+pad(day),created:Date.now(),person:null,jam:null,dk:null,amFor:null,noBal:false,rec:r.id};
-        if(t.wallet&&wc(t.wallet)!=='EGP')t.rate=rateOf(wc(t.wallet));if(t.toAmt==null)delete t.toAmt;S.tx.push(t)}
+      if(!S.tx.some(t=>t.id===id)){if(recStop(r)){r.mode='ask';ch=true;break}S.tx.push(recTx(r,id,m+'-'+pad(day)))}
       r.last=m;ch=true;m=shiftMonth(m,1)}});return ch}
+/* frequency chips + weekday chips, used by every form that repeats something */
+const WORKD=[0,1,2,3,4];/* Sunday to Thursday, the usual start for "certain days" */
+const freqUI=(f,dows)=>`<div class="chips">${FREQ.map(([k,l])=>`<button class="chip ${f===k?'on':''}" data-rf="${k}">${l}</button>`).join('')}</div>${f==='w'?`<div class="chips" style="margin-top:8px">${[6,0,1,2,3,4,5].map(d=>`<button class="chip ${dows.includes(d)?'on':''}" data-rd="${d}">${DAYS[d]}</button>`).join('')}</div>`:''}`;
+const dowsFlip=(L,d)=>L.includes(d)?L.filter(x=>x!==d):[...L,d];
+/* what was logged by itself and not looked at yet */
+const chkL=()=>S.tx.filter(t=>t.chk).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
+const chkOk=()=>S.tx.forEach(t=>{delete t.chk});
+function undoRec(id){const t=S.tx.find(x=>x.id===id);if(!t)return;delTx(id);toast('اتلغت ✓'+(W(t.wallet)&&t.type==='exp'&&!t.noBal?' · '+fmtC((+t.amount||0)+(+t.fee||0),wc(t.wallet))+' رجعوا لـ '+W(t.wallet).name:''),3500)}
+function openChk(){
+  const L=chkL();if(!L.length)return closeSheet();
+  openSheet(`<div class="ph"><h3>اتسجلت لوحدها</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="note">لو فيه يوم ماحصلتش فيه، اضغط «ماحصلش» وهتتلغي كأنها ما اتسجلتش.</div>
+  ${L.map(t=>{const x=txView(t);return`<div class="li"><span class="txm"><b>${esc(t.note||x.name)}</b><small>${DAYS[new Date(t.date+'T12:00').getDay()]} ${dTxt(t.date)}${W(t.wallet)?' · '+esc(W(t.wallet).name):''}</small></span><span class="amt ${x.cls}"><span class="num">${esc(x.txt)}</span></span><button class="chip" data-chno="${esc(t.id)}">ماحصلش</button></div>`}).join('')}
+  <button class="go" id="chok">الباقي تمام ✓</button>`,()=>{
+    $('#cls').onclick=closeSheet;$('#chok').onclick=()=>{chkOk();lsSet();closeSheet()};
+    document.querySelectorAll('[data-chno]').forEach(b=>b.onclick=()=>{undoRec(b.dataset.chno);openChk()})});
+}
 function openRecList(){
+  backTo=null;
   const L=S.settings.rec;
-  openSheet(`<div class="ph"><h3>المصاريف المتكررة</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
-  <div class="note">عشان تضيف واحدة: سجّل العملية عادي من +، وافتح «ملاحظة وخيارات تانية» وعلّم على «كررها كل شهر».</div>
-  ${L.map(r=>`<button class="li" data-rec="${esc(r.id)}"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))}</b><small>يوم ${r.day} كل شهر · ${r.mode==='auto'?'بتتسجل لوحدها':'بتفكّرك بس'}</small></span><span class="amt num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span></button>`).join('')||'<div class="empty"><b>مفيش مصاريف متكررة لسه</b></div>'}`,()=>{
-    $('#cls').onclick=closeSheet;document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>openRec(b.dataset.rec))});
+  openSheet(`<div class="ph"><h3>الحاجات المتكررة</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="note">تتسجل لوحدها كل يوم، أو يوم ويوم، أو في أيام معينة، أو كل شهر.</div>
+  <button class="go2" id="radd">+ مصروف جديد بيتكرر</button><div class="note" style="margin-top:8px">لأي عملية تانية (دخل، تحويل، سلفة…): سجّلها من + واضغط «🔁 كررها لوحدها».</div>
+  ${L.map(r=>`<button class="li" data-rec="${esc(r.id)}"><span class="av" style="background:#0f8ad6">ك</span><span class="txm"><b>${esc(recName(r))}</b><small style="white-space:normal">${esc(recWhen(r))}</small></span><span class="amt num">${esc(fmtC(r.tpl.amount,wc(r.tpl.wallet)))}</span></button>`).join('')||'<div class="empty"><b>مفيش حاجات متكررة لسه</b></div>'}`,()=>{
+    $('#cls').onclick=closeSheet;$('#radd').onclick=()=>openRecNew('1',openRecList);document.querySelectorAll('[data-rec]').forEach(b=>b.onclick=()=>openRec(b.dataset.rec))});
 }
 function openRec(id){
-  const r=S.settings.rec.find(x=>x.id===id);if(!r)return;let mode=r.mode;
-  openSheet(`<div class="ph"><h3>${esc(recName(r))}</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
-  <div class="row2"><div><div class="fl">المبلغ</div><input class="in num" id="ra" inputmode="decimal" value="${esc(r.tpl.amount)}"></div><div><div class="fl">يوم كام في الشهر</div><input class="in num" id="rd" inputmode="numeric" value="${esc(r.day)}"></div></div>
-  <div class="fl">تتسجل إزاي</div><div class="seg t2"><button data-rm="auto" class="${mode==='auto'?'on':''}">لوحدها</button><button data-rm="ask" class="${mode==='ask'?'on':''}">فكّرني بس</button></div>
-  <div class="err" id="err"></div><button class="go" id="rsv">حفظ</button><button class="del" id="rdl">وقّف التكرار</button><button class="go2" id="back">رجوع</button>`,()=>{
-    $('#cls').onclick=closeSheet;$('#back').onclick=openRecList;
+  const r=S.settings.rec.find(x=>x.id===id);if(!r)return;let mode=r.mode,f=r.freq||'',dows=r.dows||[],amt=r.tpl.amount,day=r.day||+today().slice(8);
+  const seg=L=>`<div class="seg t2">${L.map(([k,l])=>`<button data-rm="${k}" class="${mode===k?'on':''}">${l}</button>`).join('')}</div>`;
+  const draw=()=>openSheet(`<div class="ph"><h3>${esc(recName(r))}</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="fl">بتتكرر إمتى؟</div>${freqUI(f,dows)}
+  <div class="${f?'':'row2'}"><div><div class="fl">المبلغ</div><input class="in num" id="ra" inputmode="decimal" value="${esc(amt)}"></div>${f?'':`<div><div class="fl">يوم كام في الشهر</div><input class="in num" id="rd" inputmode="numeric" value="${esc(day)}"></div>`}</div>
+  ${f?`<div class="fl">شغالة؟ <small>وقّفها في الإجازة وشغّلها تاني</small></div>${seg([['auto','شغالة'],['off','واقفة مؤقتًا']])}`:`<div class="fl">تتسجل إزاي</div>${seg([['auto','لوحدها'],['ask','فكّرني بس']])}`}
+  <div class="note" style="margin-top:8px">التغيير بيمشي على اللي جاي بس. اللي اتسجل قبل كده زي ما هو.</div>
+  <div class="err" id="err"></div><button class="go" id="rsv">حفظ</button><button class="del" id="rdl">امسح التكرار</button><button class="go2" id="back">رجوع</button>`,()=>{
+    const keep=()=>{amt=$('#ra').value;if($('#rd'))day=$('#rd').value};
+    $('#cls').onclick=closeSheet;$('#back').onclick=backTo||openRecList;
+    document.querySelectorAll('[data-rf]').forEach(b=>b.onclick=()=>{keep();f=b.dataset.rf;if(f==='w'&&!dows.length)dows=[...WORKD];if(mode===(f?'ask':'off'))mode='auto';draw()});
+    document.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{keep();dows=dowsFlip(dows,+b.dataset.rd);draw()});
     document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{mode=b.dataset.rm;document.querySelectorAll('[data-rm]').forEach(x=>x.classList.toggle('on',x===b))});
-    $('#rsv').onclick=()=>{const a=calc($('#ra').value),d=parseInt(toEn($('#rd').value));if(!(a>0))return $('#err').textContent='اكتب المبلغ';if(!(d>=1&&d<=31))return $('#err').textContent='اليوم لازم من 1 لـ 31';r.tpl.amount=a;r.day=d;r.mode=mode;saveSettings();toast('اتحفظ ✓');openRecList()};
-    $('#rdl').onclick=()=>{const b=$('#rdl');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}S.settings.rec=S.settings.rec.filter(x=>x.id!==r.id);saveSettings();openRecList()};
-  });
+    $('#rsv').onclick=()=>{keep();const a=calc(String(amt)),d=parseInt(toEn(String(day)));if(!(a>0))return $('#err').textContent='اكتب المبلغ';if(!f&&!(d>=1&&d<=31))return $('#err').textContent='اليوم لازم من 1 لـ 31';if(f==='w'&&!dows.length)return $('#err').textContent='اختار يوم واحد على الأقل';
+      if(f&&f!==r.freq){r.lastDay=today();r.from=addDays(today(),1)}
+      if(!f&&r.freq)r.last=pad(Math.min(d,dim(today().slice(0,7))))<=today().slice(8)?today().slice(0,7):shiftMonth(today().slice(0,7),-1);
+      r.tpl.amount=a;r.freq=f;r.dows=dows;r.mode=mode;delete r.why;if(!f)r.day=d;saveSettings();toast('اتحفظ ✓');(backTo||openRecList)()};
+    $('#rdl').onclick=()=>{const b=$('#rdl');if(!b.dataset.c){b.dataset.c=1;b.textContent='متأكد؟ اضغط تاني';return}S.settings.rec=S.settings.rec.filter(x=>x.id!==r.id);saveSettings();(backTo||openRecList)()};
+  });draw();
 }
 /* ---------- budget, dates, monthly report ---------- */
 function openBudget(){
@@ -915,16 +975,18 @@ function openBudget(){
   <div class="card" style="margin-top:0;background:var(--bg)"><div class="note">من ${dTxt(P.a.date)} لحد ${dTxt(P.end)}</div><div style="font-size:26px;font-weight:700" class="num ${b.left<0?'neg':''}">فاضل ${fmt(Math.floor(b.left))} ج.م</div><div class="note">على ${b.days} يوم = <span class="num">${fmt(Math.floor(Math.max(0,b.left)/b.days))}</span> في اليوم تقريبًا</div></div>
   ${b.byCash?`<div class="warn" style="margin-top:10px">الميزانية لسه فيها <span class="num">${fmt(Math.floor(b.sum))}</span>، بس اللي معاك فعلًا فوق حدود الأمان وبعد أقساط الشهر أقل، فالرقم محسوب عليه.</div>`:''}
   ${part('core','الأساسي')}${part('normal','العادي والترفيهي')}
-  <div class="note" style="margin-top:12px">مواصلات الشغل الشهرية وفلوس الناس مش محسوبين هنا. «مش فاكر» محسوب من العادي. الفلوس اللي مستنيها من حد مش محسوبة لحد ما توصل.</div>
+  <div class="note" style="margin-top:12px">${pl.work!==false?'مواصلات الشغل وفلوس الناس مش محسوبين':'فلوس الناس مش محسوبة'} هنا. «مش فاكر» محسوب من العادي. الفلوس اللي مستنيها من حد مش محسوبة لحد ما توصل.</div>
   <button class="go2" id="bset">غيّر الميزانية وحدود الأمان</button>`,()=>{$('#cls').onclick=closeSheet;$('#bset').onclick=openPlanSet;});
 }
 function openPlanSet(){
+  const wk=S.settings.plan?S.settings.plan.work!==false:false;
   const pl=S.settings.plan||{},L=S.settings.wallets.filter(w=>!w.credit),f=(id,l,d,v,ph)=>`<div class="kv" style="align-items:center;gap:10px"><span>${l}<small class="note" style="display:block">${d}</small></span><input class="in num" style="max-width:130px" id="${id}" inputmode="decimal" value="${v??''}" placeholder="${ph}"></div>`;
   openSheet(`<div class="ph"><h3>ميزانية الشهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
   ${f('pd','يوم المرتب','الشهر بيبدأ منه، ولو سجلت الراتب بدري بيبدأ معاه',pl.day,'25')}
-  ${f('pc','الأساسي','أكل وصحة وفواتير ومواصلات غير الشغل',pl.core,'0')}
+  ${f('pc','الأساسي','أكل وصحة وفواتير ومواصلات',pl.core,'0')}
   ${f('pn','العادي والترفيهي','اشتراكات وهدايا وخروجات ولبس',pl.normal,'0')}
   ${f('ps','صدقة كل شهر','جوه الأساسي، وبتتحجز لحد ما تطلعها',pl.sadaqa||'','0')}
+  <label class="sw"><span>مواصلات الشغل ليها فلوس لوحدها<small>أي مصروف مواصلات مكتوب فيه «مواصلات الشغل» مش هيتحسب من الأساسي</small></span><input type="checkbox" id="pw" ${wk?'checked':''}></label>
   <div class="fl">حد الأمان <small>هنحذرك قبل ما المحفظة تنزل عنه</small></div>
   ${L.map(w=>`<div class="kv" style="align-items:center;gap:10px"><span>${esc(w.name)}<small class="note" style="display:block">فيها <span class="num">${esc(fmtC(bal(w.id),w.cur))}</span></small></span><input class="in num" style="max-width:130px" data-fl="${esc(w.id)}" inputmode="decimal" value="${+w.floor||''}" placeholder="مفيش"></div>`).join('')}
   <div class="err" id="err"></div><button class="go" id="pok">حفظ</button>`,()=>{
@@ -932,7 +994,7 @@ function openPlanSet(){
     $('#pok').onclick=()=>{const v=id=>calc($(id).value||'0'),d=parseInt(toEn($('#pd').value||'25')),c=v('#pc'),n=v('#pn'),sd=v('#ps');
       if(!(d>=1&&d<=28))return $('#err').textContent='يوم المرتب لازم من 1 لـ 28';if(!(c>=0&&n>=0&&sd>=0)||!(c+n>0))return $('#err').textContent='اكتب الأساسي والعادي';if(sd>c)return $('#err').textContent='الصدقة جوه الأساسي، فلازم تكون أقل منه';
       const F2=[...document.querySelectorAll('[data-fl]')].map(i=>[i.dataset.fl,calc(i.value||'0')]);if(F2.some(([,x])=>!(x>=0)))return $('#err').textContent='فيه حد أمان مش مظبوط';
-      F2.forEach(([id,x])=>{W(id).floor=x});S.settings.plan={...pl,day:d,core:c,normal:n,sadaqa:sd};saveSettings();closeSheet();toast('اتحفظت ✓')}});
+      F2.forEach(([id,x])=>{W(id).floor=x});S.settings.plan={...pl,day:d,core:c,normal:n,sadaqa:sd,work:$('#pw').checked};saveSettings();closeSheet();toast('اتحفظت ✓')}});
 }
 function openDue(){
   backTo=null;const t0=today(),lim=addDays(t0,60),L=dueList().filter(d=>d.date<=lim),st=S.settings,ds2=new Set(L.filter(d=>d.dir==='in').map(d=>d.person));
@@ -946,25 +1008,32 @@ function openDue(){
   <div class="fl">المفروض يجيلك <small class="num">${fmt(Math.round(sum('in')))}</small></div><div class="note">مش مضمونة، فمش محسوبة في «تقدر تصرف».</div>${part('in')}
   ${no.length?`<div class="fl">من غير ميعاد قريب <small>اضغط على الاسم واكتب الميعاد</small></div>${no.map(p=>`<button class="li" data-np="${esc(p.id)}"><span class="av" style="background:#546e7a">${esc(ini(p.name))}</span><span class="txm"><b>${esc(p.name)}</b><small>${p.due?'ميعاده '+dTxt(p.due):'مفيش ميعاد'}</small></span><span class="amt pos"><span class="num">${fmt(personNet(p))}</span></span></button>`).join('')}`:''}
   ${n?`<label class="sw" style="margin-top:12px"><span>فكّرني قبل كل ميعاد بيوم<small>إشعار الساعة 10 الصبح، وتقرير الشهر يوم المرتب</small></span><input type="checkbox" id="drm" ${st.noDueRemind?'':'checked'}></label>${!st.noDueRemind&&!n.notify?'<div class="warn" style="margin-top:10px">الإشعارات مقفولة للتطبيق، فالتذكير مش هيظهر.</div><button class="go2" id="rmset">اسمح بالإشعارات</button>':''}`:''}`,()=>{
-    $('#cls').onclick=closeSheet;$('#dadd').onclick=openRecNew;if($('#rmset'))$('#rmset').onclick=()=>NAT.askNotify();
+    $('#cls').onclick=closeSheet;$('#dadd').onclick=()=>openRecNew('',openDue);if($('#rmset'))$('#rmset').onclick=()=>NAT.askNotify();
     if($('#drm'))$('#drm').onchange=e=>{st.noDueRemind=!e.target.checked;saveSettings();sendDues();if(e.target.checked)NAT.askNotify();openDue()};
     const back=f=>()=>{backTo=openDue;f()};
     document.querySelectorAll('[data-du]').forEach(b=>b.onclick=back(()=>{const d=L[+b.dataset.du];d.person?openPerson(d.person):d.jam?openJam(d.jam):d.wallet?openWallet(d.wallet):d.rec?openRec(d.rec):openPlanSet()}));
     document.querySelectorAll('#panel [data-np]').forEach(b=>b.onclick=back(()=>openPerson(b.dataset.np)))});
 }
-function openRecNew(){
-  const st=S.settings;let cat=null,wal=st.lastWallet&&W(st.lastWallet)?st.lastWallet:st.wallets[0]?.id;const ch=(L,k,on)=>`<div class="chips">${L.map(c=>`<button class="chip ${c.id===on?'on':''}" data-${k}="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`;
-  openSheet(`<div class="ph"><h3>حاجة بتتدفع كل شهر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
-  <div class="fl">اسمها</div><input class="in" id="nn" placeholder="مثلاً: اشتراك النت">
-  <div class="row2"><div><div class="fl">المبلغ</div><input class="in num" id="na" inputmode="decimal"></div><div><div class="fl">يوم كام في الشهر</div><input class="in num" id="nd" inputmode="numeric"></div></div>
-  <div class="fl">القسم</div>${ch(st.exp,'nc',null)}<div class="fl">بتدفعها من</div>${ch(st.wallets.filter(w=>!w.invest),'nw',wal)}
-  <div class="note" style="margin-top:10px">هنفكّرك بيها بس. لما ييجي ميعادها اضغط «سجّلها» من الرئيسية.</div>
+function openRecNew(freq,back){
+  const st=S.settings,V={name:'',amt:'',day:'',cat:null,wal:st.lastWallet&&W(st.lastWallet)?st.lastWallet:st.wallets[0]?.id,f:freq,dows:[],start:0,mode:'ask'};
+  const ch=(L,k,on)=>`<div class="chips">${L.map(c=>`<button class="chip ${c.id===on?'on':''}" data-${k}="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`,seg=(k,L,on)=>`<div class="seg t2">${L.map(([v,l])=>`<button data-${k}="${v}" class="${String(on)===String(v)?'on':''}">${l}</button>`).join('')}</div>`;
+  const draw=()=>openSheet(`<div class="ph"><h3>مصروف بيتكرر</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
+  <div class="fl">اسمه</div><input class="in" id="nn" value="${esc(V.name)}" placeholder="${V.f?'مثلاً: مواصلات الشغل':'مثلاً: اشتراك النت'}">
+  <div class="fl">بيتكرر إمتى؟</div>${freqUI(V.f,V.dows)}
+  <div class="${V.f?'':'row2'}"><div><div class="fl">المبلغ ${V.f?'<small>في اليوم الواحد</small>':''}</div><input class="in num" id="na" inputmode="decimal" value="${esc(V.amt)}"></div>${V.f?'':`<div><div class="fl">يوم كام في الشهر</div><input class="in num" id="nd" inputmode="numeric" value="${esc(V.day)}"></div>`}</div>
+  <div class="fl">القسم</div>${ch(st.exp,'nc',V.cat)}<div class="fl">بتدفعها من</div>${ch(st.wallets.filter(w=>!w.invest),'nw',V.wal)}
+  ${V.f?`<div class="fl">تبدأ من</div>${seg('ns',[[0,'النهارده'],[1,'بكرة']],V.start)}<div class="note" style="margin-top:10px">هتتخصم لوحدها. ولو فيه يوم ماحصلتش، اضغط «ماحصلش» من الرئيسية والفلوس ترجع.</div>`
+   :`<div class="fl">تتسجل إزاي</div>${seg('nm',[['auto','لوحدها'],['ask','فكّرني بس']],V.mode)}`}
   <div class="err" id="err"></div><button class="go" id="nok">حفظ</button><button class="go2" id="back">رجوع</button>`,()=>{
-    $('#cls').onclick=closeSheet;$('#back').onclick=openDue;
-    const pick=(k,f)=>document.querySelectorAll(`[data-${k}]`).forEach(b=>b.onclick=()=>{f(b.dataset[k]);document.querySelectorAll(`[data-${k}]`).forEach(x=>x.classList.toggle('on',x===b))});pick('nc',v=>cat=v);pick('nw',v=>wal=v);
-    $('#nok').onclick=()=>{const n=$('#nn').value.trim(),a=calc($('#na').value),d=parseInt(toEn($('#nd').value)),e=m=>{$('#err').textContent=m};if(!n)return e('اكتب اسمها');if(!(a>0))return e('اكتب المبلغ');if(!(d>=1&&d<=31))return e('اليوم لازم من 1 لـ 31');if(!cat)return e('اختار القسم');
-      const cm=today().slice(0,7),past=pad(Math.min(d,dim(cm)))<=today().slice(8);
-      st.rec.push({id:uid(),tpl:{type:'exp',amount:a,fee:0,cat,sub:'',det:'',wallet:wal,to:null,note:n,pri:'',am:null,amMode:null,toAmt:null},day:d,mode:'ask',last:past?cm:shiftMonth(cm,-1)});saveSettings();toast('اتحفظت ✓');openDue()}});
+    const keep=()=>{V.name=$('#nn').value;V.amt=$('#na').value;if($('#nd'))V.day=$('#nd').value};
+    const pick=(k,f)=>document.querySelectorAll(`[data-${k}]`).forEach(b=>b.onclick=()=>{f(b.dataset[k]);document.querySelectorAll(`[data-${k}]`).forEach(x=>x.classList.toggle('on',x===b))});
+    $('#cls').onclick=closeSheet;$('#back').onclick=back;pick('nc',v=>V.cat=v);pick('nw',v=>V.wal=v);pick('ns',v=>V.start=+v);pick('nm',v=>V.mode=v);
+    document.querySelectorAll('[data-rf]').forEach(b=>b.onclick=()=>{keep();V.f=b.dataset.rf;if(V.f==='w'&&!V.dows.length)V.dows=[...WORKD];draw()});
+    document.querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>{keep();V.dows=dowsFlip(V.dows,+b.dataset.rd);draw()});
+    $('#nok').onclick=()=>{keep();const n=V.name.trim(),a=calc(V.amt),d=parseInt(toEn(V.day)),e=m=>{$('#err').textContent=m};if(!n)return e('اكتب اسمه');if(!(a>0))return e('اكتب المبلغ');if(!V.f&&!(d>=1&&d<=31))return e('اليوم لازم من 1 لـ 31');if(V.f==='w'&&!V.dows.length)return e('اختار يوم واحد على الأقل');if(!V.cat)return e('اختار القسم');
+      const cm=today().slice(0,7),past=pad(Math.min(d,dim(cm)))<=today().slice(8),from=addDays(today(),V.start);
+      const r={id:uid(),tpl:{type:'exp',amount:a,fee:0,cat:V.cat,sub:'',det:'',wallet:V.wal,to:null,note:n,pri:'',am:null,amMode:null,toAmt:null}};
+      st.rec.push(V.f?{...r,freq:V.f,dows:V.dows,from,lastDay:addDays(from,-1),mode:'auto'}:{...r,day:d,mode:V.mode,last:past?cm:shiftMonth(cm,-1)});runRec();lsSet();toast('اتحفظت ✓');render();back()}});draw();
 }
 function openReport(off){
   const open=off===0,r=monthReport(off),q=monthReport(off-1,open?dayDiff(r.P.a.date,today()):null),pl=S.settings.plan,x=r.x,first=S.tx.reduce((m,t)=>!m||t.date<m?t.date:m,''),part=q.any&&first>q.P.a.date,sal=Object.keys(r.inc).some(k=>/راتب|مرتب/.test(k));
@@ -990,20 +1059,21 @@ function openClose(){
   openSheet(`<div class="ph"><h3>قفلة اليوم 🌙</h3><button class="x" id="cls" aria-label="قفل">×</button></div>
   <div class="note">دقيقتين كل ليلة. الفرق اللي يبان النهارده سهل تفتكره، بعد أسبوعين مستحيل.</div>
   <div class="fl">1. سجّلت كل حاجة؟</div><div class="note">سجّلت النهارده <span class="num">${tn}</span> عملية. افتح رسايل البنك وفوري والمحافظ وسجّل أي حاجة ناقصة.${pn?' وعندك <span class="num">'+pn+'</span> عملية محتاجة تكملة.':''}</div>
+  ${chkL().length?`<div class="note" style="margin-top:6px">واتسجلت لوحدها <span class="num">${chkL().length}</span> عملية. لو فيهم يوم ماحصلش، الغيه قبل ما تقفل.</div><button class="go2" id="clchk">راجع اللي اتسجل لوحده</button>`:''}
   <div class="row2" style="margin-top:8px"><button class="go2" style="margin:0" id="cladd">+ سجّل حاجة ناقصة</button>${pn?'<button class="go2" style="margin:0" id="clpend">⚡ كمّل الناقص</button>':''}</div>
   ${cash.length?`<div class="fl">2. عدّ الكاش اللي معاك</div>${cash.map(row).join('')}`:''}
   ${rest.length?`<div class="fl">${cash.length?'3':'2'}. البنك والمحافظ <small>اختياري، من آخر رسالة</small></div>${rest.map(row).join('')}`:''}
   <label class="sw"><span>الفرق الناقص يتسجّل مصروف «مش فاكر»<small>حاول تفتكره الأول وسجّله بتفاصيله. اللي مش فاكره يتسجل كده عشان يبان في مصروفك</small></span><input type="checkbox" id="clexp" checked></label>
   <div class="err" id="err"></div><button class="go" id="clsv">قفلت اليوم ✓</button>`,()=>{
     $('#cls').onclick=closeSheet;
-    $('#cladd').onclick=()=>openAdd(null);
+    $('#cladd').onclick=()=>openAdd(null);if($('#clchk'))$('#clchk').onclick=openChk;
     if($('#clpend'))$('#clpend').onclick=()=>{U.pend=true;U.tab='home';closeSheet()};
     document.querySelectorAll('[data-cl]').forEach(i=>i.oninput=()=>{const w=W(i.dataset.cl),o=document.querySelector(`[data-cld="${i.dataset.cl}"]`),r=calc(i.value);
       if(!i.value.trim()||isNaN(r)){o.textContent='';return}const d=Math.round((r-bal(w.id))*100)/100;
       o.innerHTML=!d?'<span class="pos">مظبوط ✓</span>':d<0?`<span class="neg">ناقص <span class="num">${fmt(-d)}</span> · افتكر صرفتهم في إيه</span>`:`<span class="pos">زيادة <span class="num">${fmt(d)}</span> · غالباً مصروف اتسجل مرتين أو دخل ماتسجلش</span>`});
     $('#clsv').onclick=()=>{let n=0,miss=0;for(const i of document.querySelectorAll('[data-cl]')){if(!i.value.trim())continue;const r=calc(i.value);if(isNaN(r))return $('#err').textContent='فيه رقم مش مظبوط';
         const w=W(i.dataset.cl),d=Math.round((r-bal(w.id))*100)/100;if(d){S.tx.push(diffTx(w,d,'فرق قفلة اليوم',$('#clexp').checked));n++;if(d<0)miss+=-d}}
-      st.lastClose=t;lsSet();closeSheet();toast(n?(miss?'اتسجل '+fmt(miss)+' مش فاكرهم · حاول بكرة تسجّل الكاش أول بأول':'اتظبطت '+n+' محفظة ✓'):'قفلت اليوم والأرصدة مظبوطة ✓')};
+      st.lastClose=t;chkOk();lsSet();closeSheet();toast(n?(miss?'اتسجل '+fmt(miss)+' مش فاكرهم · حاول بكرة تسجّل الكاش أول بأول':'اتظبطت '+n+' محفظة ✓'):'قفلت اليوم والأرصدة مظبوطة ✓')};
   });
 }
 function openReview(){
